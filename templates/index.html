@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual Lector Viewer</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body, html { height: 100%; margin: 0; overflow: hidden; }
+        #viewer-container { height: 100vh; overflow: auto; background: #525659; }
+        .sidebar { height: 100vh; overflow-y: auto; border-left: 1px solid #ddd; background: #f8f9fa; }
+        .finding-item { cursor: pointer; border-bottom: 1px solid #ddd; padding: 10px; transition: all 0.2s; }
+        .finding-item:hover { background: #e9ecef; }
+        .finding-item.done { background: #d4edda; }
+        .finding-item.active { 
+            background: #fff3cd; 
+            border-left: 5px solid #ffc107;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.05);
+        }
+        .finding-item.active .finding-issue {
+            font-size: 1.15rem;
+            font-weight: 600;
+            color: #000;
+        }
+        .form-check-input {
+            width: 1.5em;
+            height: 1.5em;
+            cursor: pointer;
+        }
+        .page-header {
+            background-color: #6c757d;
+            color: white;
+            padding: 8px 15px;
+            cursor: pointer;
+            font-weight: bold;
+            border-bottom: 1px solid #5a6268;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .page-header:hover {
+            background-color: #5a6268;
+        }
+        .page-content {
+            display: none;
+        }
+        .page-content.expanded {
+            display: block;
+        }
+        .finding-marker {
+            position: absolute;
+            left: 0;
+            width: 100%;
+            height: calc(25pt * var(--pdf-scale));
+            background: rgba(255, 0, 0, 0.2);
+            border-top: 1px solid rgba(255, 0, 0, 0.5);
+            border-bottom: 1px solid rgba(255, 0, 0, 0.5);
+            pointer-events: none;
+            z-index: 100;
+            transform: translateY(-50%);
+        }
+        #pdf-canvas-container { position: relative; margin: 20px auto; box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body>
+    <div class="container-fluid h-100">
+        <div class="row h-100">
+            <!-- Sidebar -->
+            <div class="col-md-3 sidebar p-0">
+                <div class="p-3 bg-dark text-white">
+                    <h5>Findings</h5>
+                </div>
+                <div id="findings-list">
+                    <!-- Findings will be injected here -->
+                </div>
+            </div>
+
+            <!-- PDF Viewer -->
+            <div class="col-md-9 p-0 h-100 d-flex flex-column">
+                <div class="bg-light p-2 border-bottom d-flex justify-content-center">
+                    <div class="btn-group shadow-sm">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('out')" title="Zoom Out">-</button>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('in')" title="Zoom In">+</button>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('width')" title="Fit Width">↔ Width</button>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('page')" title="Fit Page">📄 Page</button>
+                    </div>
+                </div>
+                <div id="viewer-container" class="flex-grow-1">
+                    <div id="pdf-canvas-container">
+                        <canvas id="pdf-canvas"></canvas>
+                        <div id="marker-layer"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        let pdfDoc = null;
+        let currentPageNum = 1;
+        let currentScale = 1.5;
+        let findings = [];
+        let currentFindingIndex = 0;
+        let lastRenderedPageNum = null;
+        let lastRenderedScale = null;
+        const canvas = document.getElementById('pdf-canvas');
+        const ctx = canvas.getContext('2d');
+        const markerLayer = document.getElementById('marker-layer');
+        const canvasContainer = document.getElementById('pdf-canvas-container');
+
+        async function loadFindings() {
+            const resp = await fetch('/api/findings');
+            findings = await resp.json();
+            renderFindings();
+        }
+
+        function renderFindings() {
+            const list = document.getElementById('findings-list');
+            list.innerHTML = '';
+            // Sort findings by page and then by y_pt
+            findings.sort((a, b) => a.page - b.page || a.y_pt - b.y_pt);
+
+            const groups = {};
+            findings.forEach((finding, index) => {
+                if (!groups[finding.page]) groups[finding.page] = [];
+                groups[finding.page].push({ finding, index });
+            });
+
+            Object.keys(groups).sort((a, b) => a - b).forEach(pageNum => {
+                const group = groups[pageNum];
+                const pageSection = document.createElement('div');
+                pageSection.id = `page-section-${pageNum}`;
+                
+                const header = document.createElement('div');
+                header.className = 'page-header';
+                header.innerHTML = `<span>Page ${pageNum}</span> <span class="badge bg-light text-dark">${group.length}</span>`;
+                header.onclick = () => togglePage(pageNum);
+                pageSection.appendChild(header);
+
+                const content = document.createElement('div');
+                content.id = `page-content-${pageNum}`;
+                content.className = 'page-content';
+                
+                group.forEach(({ finding, index }) => {
+                    const item = document.createElement('div');
+                    item.className = `finding-item ${finding.done ? 'done' : ''}`;
+                    item.id = `finding-${index}`;
+                    item.innerHTML = `
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div class="flex-grow-1">
+                                <span class="text-muted small">Y: ${finding.y_pt}pt</span>
+                                <div class="mt-1 finding-issue">${finding.issue}</div>
+                            </div>
+                            <input type="checkbox" class="form-check-input ms-2" ${finding.done ? 'checked' : ''} onclick="toggleDone(event, ${index})">
+                        </div>
+                        ${finding.tex_file ? `<div class="mt-2 text-end">
+                            <button class="btn btn-xs btn-outline-primary py-0 px-1" style="font-size: 0.75rem;" onclick="openTex(event, ${index})">
+                                SyncTeX: ${finding.tex_file.split('/').pop()}:${finding.tex_line}
+                            </button>
+                        </div>` : ''}
+                    `;
+                    item.onclick = (e) => {
+                        e.stopPropagation();
+                        goToFinding(finding, index);
+                    };
+                    content.appendChild(item);
+                });
+                
+                pageSection.appendChild(content);
+                list.appendChild(pageSection);
+            });
+            
+            // Ensure current active is visible
+            const activeFinding = findings[currentFindingIndex];
+            if (activeFinding) {
+                expandPage(activeFinding.page);
+                const item = document.getElementById(`finding-${currentFindingIndex}`);
+                if (item) item.classList.add('active');
+            }
+        }
+
+        function togglePage(pageNum) {
+            const content = document.getElementById(`page-content-${pageNum}`);
+            const isExpanded = content.classList.contains('expanded');
+            if (isExpanded) {
+                content.classList.remove('expanded');
+            } else {
+                expandPage(pageNum);
+                // When clicking a page header, go to the first finding of that page
+                const firstOnPage = findings.findIndex(f => f.page == pageNum);
+                if (firstOnPage !== -1) {
+                    goToFinding(findings[firstOnPage], firstOnPage);
+                } else {
+                    renderPage(parseInt(pageNum));
+                }
+            }
+        }
+
+        function expandPage(pageNum) {
+            // Fold all
+            document.querySelectorAll('.page-content').forEach(el => el.classList.remove('expanded'));
+            // Expand target
+            const content = document.getElementById(`page-content-${pageNum}`);
+            if (content) content.classList.add('expanded');
+        }
+
+        async function toggleDone(event, index) {
+            event.stopPropagation();
+            const finding = findings[index];
+            finding.done = event.target.checked;
+            
+            await fetch('/api/update_finding', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(finding)
+            });
+            renderFindings();
+        }
+
+        async function openTex(event, index) {
+            event.stopPropagation();
+            const finding = findings[index];
+            await fetch('/api/open_tex', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tex_file: finding.tex_file, tex_line: finding.tex_line })
+            });
+        }
+
+        async function renderPage(pageNum, highlightY = null) {
+            if (!pdfDoc) return;
+            currentPageNum = pageNum;
+            const page = await pdfDoc.getPage(pageNum);
+            const viewport = page.getViewport({ scale: currentScale });
+            
+            // Calculate scale from PDF points (72dpi) to viewport pixels
+            const pdfToPxScale = (72 / 72.27) * currentScale;
+
+            if (lastRenderedPageNum !== pageNum || lastRenderedScale !== currentScale) {
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                canvasContainer.style.width = `${viewport.width}px`;
+                canvasContainer.style.height = `${viewport.height}px`;
+
+                canvasContainer.style.setProperty('--pdf-scale', pdfToPxScale);
+                
+                const renderContext = {
+                    canvasContext: ctx,
+                    viewport: viewport
+                };
+                await page.render(renderContext).promise;
+
+                lastRenderedPageNum = pageNum;
+                lastRenderedScale = currentScale;
+            }
+
+            // Clear markers
+            markerLayer.innerHTML = '';
+            if (highlightY !== null) {
+                // PDF points to viewport pixels
+                // Our y_pt is in TeX points (72.27 pt = 1 inch).
+                // PDF.js uses 72 pt = 1 inch.
+                const y_px = highlightY * pdfToPxScale;
+                const marker = document.createElement('div');
+                marker.className = 'finding-marker';
+                marker.style.top = `${y_px}px`;
+                markerLayer.appendChild(marker);
+                
+                // Scroll to marker
+                marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        async function setZoom(mode) {
+            if (!pdfDoc) return;
+            const page = await pdfDoc.getPage(currentPageNum);
+            const viewport = page.getViewport({ scale: 1 });
+            const container = document.getElementById('viewer-container');
+
+            if (mode === 'in') {
+                currentScale *= 1.2;
+            } else if (mode === 'out') {
+                currentScale /= 1.2;
+            } else if (mode === 'width') {
+                // Account for scrollbar width (~20px)
+                currentScale = (container.clientWidth - 30) / viewport.width;
+            } else if (mode === 'page') {
+                currentScale = (container.clientHeight - 30) / viewport.height;
+            }
+            
+            // Re-render the current page. If we have an active finding, we should highlight it.
+            const finding = findings[currentFindingIndex];
+            const highlightY = (finding && finding.page === currentPageNum) ? finding.y_pt : null;
+            renderPage(currentPageNum, highlightY);
+        }
+
+        function goToFinding(finding, index) {
+            currentFindingIndex = index;
+            // Remove active class from all
+            document.querySelectorAll('.finding-item').forEach(el => el.classList.remove('active'));
+            
+            expandPage(finding.page);
+
+            // Add to current
+            const item = document.getElementById(`finding-${index}`);
+            if (item) {
+                item.classList.add('active');
+                item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            
+            renderPage(finding.page, finding.y_pt);
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (findings.length === 0) return;
+            
+            const key = e.key.toLowerCase();
+            if (key === 'k') { // Vim k for up
+                e.preventDefault();
+                if (currentFindingIndex > 0) {
+                    goToFinding(findings[currentFindingIndex - 1], currentFindingIndex - 1);
+                }
+            } else if (key === 'j') { // Vim j for down
+                e.preventDefault();
+                if (currentFindingIndex < findings.length - 1) {
+                    goToFinding(findings[currentFindingIndex + 1], currentFindingIndex + 1);
+                }
+            } else if (key === 'd') {
+                e.preventDefault();
+                const finding = findings[currentFindingIndex];
+                if (finding) {
+                    finding.done = !finding.done;
+                    fetch('/api/update_finding', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(finding)
+                    }).then(() => {
+                        renderFindings();
+                        // Jump to next finding if marking as done
+                        if (finding.done && currentFindingIndex < findings.length - 1) {
+                            goToFinding(findings[currentFindingIndex + 1], currentFindingIndex + 1);
+                        }
+                    });
+                }
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const finding = findings[currentFindingIndex];
+                if (finding && finding.tex_file) {
+                    fetch('/api/open_tex', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ tex_file: finding.tex_file, tex_line: finding.tex_line })
+                    });
+                }
+            }
+        });
+
+        // Initialize PDF.js
+        (async () => {
+            const url = '/pdf/' + '{{ pdf_path }}';
+            const loadingTask = pdfjsLib.getDocument(url);
+            pdfDoc = await loadingTask.promise;
+            
+            await loadFindings();
+            if (findings.length > 0) {
+                // Set default zoom to width before rendering first finding
+                const page = await pdfDoc.getPage(findings[0].page);
+                const viewport = page.getViewport({ scale: 1 });
+                const container = document.getElementById('viewer-container');
+                currentScale = (container.clientWidth - 30) / viewport.width;
+                
+                goToFinding(findings[0], 0);
+            } else {
+                renderPage(1);
+            }
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+import http.server
+import socketserver
+import json
+import os
+import argparse
+import urllib.parse
+import subprocess
+
+PORT = 5001
+PDF_PATH = ""
+DATA_DIR = ""
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        parsed_path = urllib.parse.urlparse(self.path)
+        path = parsed_path.path
+
+        if path == "/":
+            self.send_response(200)
+            self.send_header("Content-type", "text/html")
+            self.end_headers()
+            with open("templates/index.html", "r") as f:
+                content = f.read()
+            content = content.replace("{{ pdf_path }}", os.path.basename(PDF_PATH))
+            self.wfile.write(content.encode())
+            return
+        
+        if path == "/api/findings":
+            self.send_response(200)
+            self.send_header("Content-type", "application/json")
+            self.end_headers()
+            all_findings = []
+            if os.path.exists(DATA_DIR):
+                for filename in os.listdir(DATA_DIR):
+                    if filename.endswith(".json") and filename.startswith("page_"):
+                        with open(os.path.join(DATA_DIR, filename), "r") as f:
+                            all_findings.extend(json.load(f))
+            self.wfile.write(json.dumps(all_findings).encode())
+            return
+
+        if path.startswith("/pdf/"):
+            # Serve the PDF from its location
+            filename = urllib.parse.unquote(path[5:])
+            pdf_dir = os.path.dirname(os.path.abspath(PDF_PATH))
+            full_path = os.path.join(pdf_dir, filename)
+            if os.path.exists(full_path):
+                self.send_response(200)
+                self.send_header("Content-type", "application/pdf")
+                self.end_headers()
+                with open(full_path, "rb") as f:
+                    self.wfile.write(f.read())
+            else:
+                self.send_error(404, "File not found")
+            return
+
+        return super().do_GET()
+
+    def do_POST(self):
+        content_length = int(self.headers["Content-Length"])
+        post_data = self.rfile.read(content_length)
+        data = json.loads(post_data.decode())
+
+        if self.path == "/api/update_finding":
+            page = data.get("page")
+            issue = data.get("issue")
+            y_pt = data.get("y_pt")
+            done = data.get("done")
+
+            page_file = os.path.join(DATA_DIR, f"page_{page}.json")
+            if os.path.exists(page_file):
+                with open(page_file, "r") as f:
+                    findings = json.load(f)
+                
+                for f in findings:
+                    if f.get("issue") == issue and f.get("y_pt") == y_pt:
+                        f["done"] = done
+                        break
+                
+                with open(page_file, "w") as f:
+                    json.dump(findings, f, indent=2)
+            
+            self.send_response(200)
+            self.send_header("Content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "ok"}).encode())
+            return
+
+        if self.path == "/api/open_tex":
+            tex_file = data.get("tex_file")
+            tex_line = data.get("tex_line")
+            
+            if tex_file and tex_line:
+                try:
+                    # Prefer Emacs
+                    subprocess.run(["emacsclient", "-n", f"+{tex_line}", tex_file])
+                except FileNotFoundError:
+                    # Fallback to general open
+                    print(f"Opening {tex_file} at line {tex_line}")
+                    # Could also try 'xdg-open' or similar, but often editor is specific.
+            
+            self.send_response(200)
+            self.send_header("Content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "ok"}).encode())
+            return
+
+        self.send_error(404)
+
+def run_server(pdf_path):
+    global PDF_PATH, DATA_DIR
+    PDF_PATH = pdf_path
+    DATA_DIR = f"{os.path.basename(pdf_path)}_data"
+
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("", PORT), Handler) as httpd:
+        print(f"Serving at http://localhost:{PORT}")
+        httpd.serve_forever()
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("pdf", help="Path to the PDF file")
+    args = parser.parse_args()
+    run_server(args.pdf)
