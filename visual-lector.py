@@ -9,10 +9,8 @@ import subprocess
 import re
 import os
 from openai import OpenAI
-from pdf2image import convert_from_path
-from PIL import Image, ImageDraw, ImageFont
-
-from pdf2image import convert_from_path
+import textbox
+import fitz
 
 def get_api_key():
     """Retrieves the OpenAI API key from .netrc."""
@@ -23,51 +21,45 @@ def get_api_key():
     except (FileNotFoundError, TypeError):
         raise RuntimeError("Credentials for api.openai.com not found in .netrc")
 
-def get_font(size):
-    for font_name in ["arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "FreeSans.ttf"]:
-        try:
-            return ImageFont.truetype(font_name, size)
-        except IOError:
-            continue
-    return ImageFont.load_default()
 
-def add_margin_scale(image, dpi):
-    """Fügt einen linken Rand mit einer vertikalen Skala in TeX-Punkten hinzu."""
-    width, height = image.size
-    pt_to_px = dpi / 72.27
-    
-    margin_px = int(40 * pt_to_px)
-    new_width = width + margin_px
-    new_image = Image.new("RGB", (new_width, height), "white")
-    new_image.paste(image, (margin_px, 0))
-    
-    draw = ImageDraw.Draw(new_image)
-    font = get_font(int(10 * pt_to_px))
-    
-    max_pt = int(height / pt_to_px)
-    for pt in range(0, max_pt, 25):
-        y_px = int(pt * pt_to_px)
-        draw.line([(margin_px - int(10 * pt_to_px), y_px), (margin_px, y_px)], fill="red", width=2)
-        draw.text((5, y_px - int(6 * pt_to_px)), str(pt), fill="red", font=font)
-        
-    return new_image
 
-def resolve_synctex(pdf_path, page, y_pt, width_pt):
-    """Mappt PDF-Koordinaten via synctex auf LaTeX Source Lines."""
-    x_pt = int(width_pt / 2) # Heuristik: X in der Seitenmitte
+def get_last_line(filepath):
+    try:
+        with open(filepath, 'r') as f:
+            return sum(1 for line in f)
+    except:
+        return -1
+
+def run_synctex(pdf_path, page, x_pt, y_pt):
     cmd = ["synctex", "edit", "-o", f"{page}:{x_pt}:{y_pt}:{pdf_path}"]
-    print(" ".join(cmd))
+    # print(" ".join(cmd))
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
         stdout = result.stdout
-        print(stdout)
-        match_line = re.search(r"Line:(\d+)", stdout)
-        match_file = re.search(r"Input:(.+)", stdout)
-        if match_line and match_file:
-            return match_file.group(1), int(match_line.group(1))
+        match = re.search(r"Input:(.*?)\nLine:(\d+)", stdout)
+        if match:
+            return match.group(1), int(match.group(2))
     except (FileNotFoundError, subprocess.CalledProcessError) as e:
         print(e)
-        pass
+    return None, None
+
+def resolve_synctex(pdf_path, page, x_pt, y_pt):
+    """Mappt PDF-Koordinaten via synctex auf LaTeX Source Lines with wobbling if hitting the last line."""
+    wobble_offsets = [(0, 0), (0, -2), (0, 2), (-2, 0), (2, 0), (0, -5), (0, 5), (-5, 0), (5, 0)]
+    
+    for dx, dy in wobble_offsets:
+        cur_x = x_pt + dx
+        cur_y = y_pt + dy
+        tex_file, tex_line = run_synctex(pdf_path, page, cur_x, cur_y)
+        
+        if tex_file and tex_line is not None:
+            last_line = get_last_line(tex_file)
+            # If we successfully read the file and it doesn't point to the very last line, accept it.
+            if last_line != -1 and tex_line < last_line:
+                return tex_file, tex_line
+            # If it's the last try or we can't determine the last line, just return what we have
+            if dx == wobble_offsets[-1][0] and dy == wobble_offsets[-1][1]:
+                return tex_file, tex_line
     return None, None
 
 def encode_image(image):
@@ -92,24 +84,30 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
     else:
         start = end = int(page_range)
 
-    # Convert PDF pages to images with the specified resolution
-    pages = convert_from_path(pdf_path, first_page=start, last_page=end, dpi=dpi)
-
-    page_width_pt = pages[0].width / (dpi / 72.27) if pages else 300
+    doc = fitz.open(pdf_path)
+    page_width_pt = doc[0].rect.width if len(doc) > 0 else 300
+    
+    start_idx = start - 1
+    end_idx = end - 1
+    pages_to_process = list(range(start_idx, end_idx + 1))
 
     # Process pages in chunks
-    for chunk_start in range(0, len(pages), chunk_size):
-        chunk_pages = pages[chunk_start:chunk_start + chunk_size]
-        current_page_offset = start + chunk_start
+    for chunk_start in range(0, len(pages_to_process), chunk_size):
+        chunk_indices = pages_to_process[chunk_start:chunk_start + chunk_size]
 
         user_content = []
+        page_boxes_map = {}
     
-        for i, page in enumerate(chunk_pages):
-            current_page_num = current_page_offset + i
-            page_with_scale = add_margin_scale(page, dpi)
-            base64_image = encode_image(page_with_scale)
+        for page_idx in chunk_indices:
+            current_page_num = page_idx + 1
+            
+            # Use textbox module to get image and boxes
+            page_with_boxes, boxes = textbox.get_page_image_with_boxes(doc, page_idx, dpi=dpi)
+            page_boxes_map[current_page_num] = boxes
+            
+            base64_image = encode_image(page_with_boxes)
             user_content += [
-                {"type": "text", "text": f"Review page {current_page_num}. Use the red scale on the left (in TeX points) for the 'y_pt' coordinate."},
+                {"type": "text", "text": f"Review page {current_page_num}. Use the red numbers beside the red boxes for the 'box_id'."},
                 {
                     "type": "image_url",
                     "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
@@ -117,7 +115,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
             ]
         
         # Calculate tokens dynamically if not explicitly provided
-        tokens = max_tokens if max_tokens is not None else len(chunk_pages) * 1000
+        tokens = max_tokens if max_tokens is not None else len(chunk_indices) * 1000
 
         with open("instruct.txt") as fd:
             system_prompt=fd.read()
@@ -146,10 +144,27 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
             
             for finding in data.get("findings", []):
                 p_num = finding.get("page")
-                y_pt = finding.get("y_pt")
+                box_id = finding.get("box_id")
                 issue = finding.get("issue")
                 
-                tex_file, tex_line = resolve_synctex(pdf_path, p_num, y_pt, page_width_pt)
+                boxes = page_boxes_map.get(p_num, [])
+                if box_id is not None and 1 <= box_id <= len(boxes):
+                    box_data = boxes[box_id - 1]
+                    bbox = box_data["bbox"]
+                    sync_point = box_data["sync_point"]
+                    x_pt = int(sync_point[0])
+                    y_pt = int(sync_point[1])
+                    finding["bbox"] = bbox
+                    finding["sync_point"] = sync_point
+                else:
+                    x_pt = int(page_width_pt / 2)
+                    y_pt = finding.get("y_pt", 0)
+                    finding["bbox"] = None
+                    finding["sync_point"] = [x_pt, y_pt]
+                
+                finding["y_pt"] = y_pt # Add y_pt for backward compatibility or display
+                
+                tex_file, tex_line = resolve_synctex(pdf_path, p_num, x_pt, y_pt)
                 
                 finding["tex_file"] = tex_file
                 finding["tex_line"] = tex_line
@@ -164,15 +179,15 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
                 with open(page_file, "w+") as f:
                     json.dump(findings, f, indent=2)
 
-                for finding in findings:
-                    issue = finding.get("issue")
-                    y_pt = finding.get("y_pt")
-                    tex_file = finding.get("tex_file")
-                    tex_line = finding.get("tex_line")
-                    if tex_file and tex_line:
-                        print(f"- [{tex_file}:{tex_line}] (Seite {p_num}, Y:{y_pt}pt) {issue}")
-                    else:
-                        print(f"- [Seite {p_num}, Y:{y_pt}pt] {issue}")
+                # for finding in findings:
+                #     issue = finding.get("issue")
+                #     box_id = finding.get("box_id")
+                #     tex_file = finding.get("tex_file")
+                #     tex_line = finding.get("tex_line")
+                #     if tex_file and tex_line:
+                #         print(f"- [{tex_file}:{tex_line}] (Seite {p_num}, Box {box_id}) {issue}")
+                #     else:
+                #         print(f"- [Seite {p_num}, Box {box_id}] {issue}")
 
         except json.JSONDecodeError:
             print("JSON Parsing fehlgeschlagen. Rohe Ausgabe:")

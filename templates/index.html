@@ -120,8 +120,8 @@
         function renderFindings() {
             const list = document.getElementById('findings-list');
             list.innerHTML = '';
-            // Sort findings by page and then by y_pt
-            findings.sort((a, b) => a.page - b.page || a.y_pt - b.y_pt);
+            // Sort findings by page and then by box_id
+            findings.sort((a, b) => a.page - b.page || (a.box_id || 0) - (b.box_id || 0));
 
             const groups = {};
             findings.forEach((finding, index) => {
@@ -151,7 +151,7 @@
                     item.innerHTML = `
                         <div class="d-flex justify-content-between align-items-start">
                             <div class="flex-grow-1">
-                                <span class="text-muted small">Y: ${finding.y_pt}pt</span>
+                                <span class="text-muted small">Box: ${finding.box_id !== undefined ? finding.box_id : 'N/A'}</span>
                                 <div class="mt-1 finding-issue">${finding.issue}</div>
                             </div>
                             <input type="checkbox" class="form-check-input ms-2" ${finding.done ? 'checked' : ''} onclick="toggleDone(event, ${index})">
@@ -230,14 +230,14 @@
             });
         }
 
-        async function renderPage(pageNum, highlightY = null) {
+        async function renderPage(pageNum, finding = null) {
             if (!pdfDoc) return;
             currentPageNum = pageNum;
             const page = await pdfDoc.getPage(pageNum);
             const viewport = page.getViewport({ scale: currentScale });
             
             // Calculate scale from PDF points (72dpi) to viewport pixels
-            const pdfToPxScale = (72 / 72.27) * currentScale;
+            const pdfToPxScale = currentScale;
 
             if (lastRenderedPageNum !== pageNum || lastRenderedScale !== currentScale) {
                 canvas.height = viewport.height;
@@ -259,14 +259,20 @@
 
             // Clear markers
             markerLayer.innerHTML = '';
-            if (highlightY !== null) {
-                // PDF points to viewport pixels
-                // Our y_pt is in TeX points (72.27 pt = 1 inch).
-                // PDF.js uses 72 pt = 1 inch.
-                const y_px = highlightY * pdfToPxScale;
+            const highlightBbox = finding ? finding.bbox : null;
+            if (highlightBbox !== null && Array.isArray(highlightBbox)) {
+                const [x0, y0, x1, y1] = highlightBbox;
                 const marker = document.createElement('div');
-                marker.className = 'finding-marker';
-                marker.style.top = `${y_px}px`;
+                marker.className = 'finding-box';
+                marker.style.position = 'absolute';
+                marker.style.left = `${x0 * pdfToPxScale}px`;
+                marker.style.top = `${y0 * pdfToPxScale}px`;
+                marker.style.width = `${(x1 - x0) * pdfToPxScale}px`;
+                marker.style.height = `${(y1 - y0) * pdfToPxScale}px`;
+                marker.style.background = 'rgba(255, 0, 0, 0.2)';
+                marker.style.border = '2px solid red';
+                marker.style.pointerEvents = 'none';
+                marker.style.zIndex = '100';
                 markerLayer.appendChild(marker);
                 
                 // Scroll to marker
@@ -293,8 +299,8 @@
             
             // Re-render the current page. If we have an active finding, we should highlight it.
             const finding = findings[currentFindingIndex];
-            const highlightY = (finding && finding.page === currentPageNum) ? finding.y_pt : null;
-            renderPage(currentPageNum, highlightY);
+            const targetFinding = (finding && finding.page === currentPageNum) ? finding : null;
+            renderPage(currentPageNum, targetFinding);
         }
 
         function goToFinding(finding, index) {
@@ -311,8 +317,48 @@
                 item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
             
-            renderPage(finding.page, finding.y_pt);
+            renderPage(finding.page, finding);
         }
+
+        canvasContainer.addEventListener('click', (e) => {
+            if (e.ctrlKey && e.button === 0) {
+                // Calculate scale from PDF points (72dpi) to viewport pixels
+                const pdfToPxScale = currentScale;
+                
+                const rect = canvasContainer.getBoundingClientRect();
+                const x_px = e.clientX - rect.left;
+                const y_px = e.clientY - rect.top;
+                
+                const x_pt = Math.floor(x_px / pdfToPxScale);
+                const y_pt = Math.floor(y_px / pdfToPxScale);
+
+                // Add a temporary dot for visual feedback
+                const dot = document.createElement('div');
+                dot.style.position = 'absolute';
+                dot.style.left = `${x_px - 4}px`;
+                dot.style.top = `${y_px - 4}px`;
+                dot.style.width = '8px';
+                dot.style.height = '8px';
+                dot.style.backgroundColor = '#198754'; // Bootstrap success green
+                dot.style.border = '1px solid white';
+                dot.style.borderRadius = '50%';
+                dot.style.pointerEvents = 'none';
+                dot.style.zIndex = '102';
+                dot.style.transition = 'opacity 0.5s ease-out';
+                markerLayer.appendChild(dot);
+                
+                setTimeout(() => {
+                    dot.style.opacity = '0';
+                    setTimeout(() => dot.remove(), 500);
+                }, 500);
+
+                fetch('/api/synctex_click', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ page: currentPageNum, x_pt: x_pt, y_pt: y_pt })
+                });
+            }
+        });
 
         document.addEventListener('keydown', (e) => {
             if (findings.length === 0) return;

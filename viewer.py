@@ -5,10 +5,51 @@ import os
 import argparse
 import urllib.parse
 import subprocess
+import re
 
 PORT = 5001
 PDF_PATH = ""
 DATA_DIR = ""
+
+def get_last_line(filepath):
+    try:
+        with open(filepath, 'r') as f:
+            return sum(1 for line in f)
+    except:
+        return -1
+
+def run_synctex(pdf_path, page, x_pt, y_pt):
+    cmd = ["synctex", "edit", "-o", f"{page}:{x_pt}:{y_pt}:{pdf_path}"]
+    print(" ".join(cmd))
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        stdout = result.stdout
+        print(stdout)
+        match = re.search(r"Input:(.*?)\nLine:(\d+)", stdout)
+        if match:
+            return match.group(1), int(match.group(2))
+    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+        print(e)
+    return None, None
+
+def resolve_synctex(pdf_path, page, x_pt, y_pt):
+    """Mappt PDF-Koordinaten via synctex auf LaTeX Source Lines with wobbling if hitting the last line."""
+    wobble_offsets = [(0, 0), (0, -2), (0, 2), (-2, 0), (2, 0), (0, -5), (0, 5), (-5, 0), (5, 0)]
+    
+    for dx, dy in wobble_offsets:
+        cur_x = x_pt + dx
+        cur_y = y_pt + dy
+        tex_file, tex_line = run_synctex(pdf_path, page, cur_x, cur_y)
+        
+        if tex_file and tex_line is not None:
+            last_line = get_last_line(tex_file)
+            # If we successfully read the file and it doesn't point to the very last line, accept it.
+            if last_line != -1 and tex_line < last_line:
+                return tex_file, tex_line
+            # If it's the last try or we can't determine the last line, just return what we have
+            if dx == wobble_offsets[-1][0] and dy == wobble_offsets[-1][1]:
+                return tex_file, tex_line
+    return None, None
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
@@ -63,7 +104,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path == "/api/update_finding":
             page = data.get("page")
             issue = data.get("issue")
-            y_pt = data.get("y_pt")
+            box_id = data.get("box_id")
             done = data.get("done")
 
             page_file = os.path.join(DATA_DIR, f"page_{page}.json")
@@ -72,7 +113,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     findings = json.load(f)
                 
                 for f in findings:
-                    if f.get("issue") == issue and f.get("y_pt") == y_pt:
+                    if f.get("issue") == issue and f.get("box_id") == box_id:
                         f["done"] = done
                         break
                 
@@ -83,6 +124,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"status": "ok"}).encode())
+            return
+
+        if self.path == "/api/synctex_click":
+            page = data.get("page")
+            x_pt = data.get("x_pt")
+            y_pt = data.get("y_pt")
+            
+            tex_file, tex_line = resolve_synctex(PDF_PATH, page, x_pt, y_pt)
+            
+            if tex_file and tex_line:
+                try:
+                    subprocess.run(["emacsclient", "-n", f"+{tex_line}", tex_file])
+                except FileNotFoundError:
+                    print(f"Opening {tex_file} at line {tex_line}")
+                    
+            self.send_response(200)
+            self.send_header("Content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "ok", "tex_file": tex_file, "tex_line": tex_line}).encode())
             return
 
         if self.path == "/api/open_tex":
