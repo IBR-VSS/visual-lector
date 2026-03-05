@@ -11,6 +11,7 @@ import os
 from openai import OpenAI
 import textbox
 import fitz
+from collections import defaultdict
 
 def get_api_key():
     """Retrieves the OpenAI API key from .netrc."""
@@ -70,7 +71,21 @@ def encode_image(image):
         image.save(fd, format="JPEG")
     return base64.b64encode(buffered.getvalue()).decode('utf-8')
 
-def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
+# Model costs per 1M tokens (Input, Output)
+MODEL_COSTS = {
+    "gpt-4o": (2.50, 10.00),
+    "gpt-4o-mini": (0.15, 0.60),
+    "o3-mini": (1.10, 4.40),
+    "gpt-5-mini": (1.10, 4.40), # Assuming similar to o3-mini for now
+}
+
+def calculate_cost(model, input_tokens, output_tokens):
+    if model in MODEL_COSTS:
+        input_cost, output_cost = MODEL_COSTS[model]
+        return (input_tokens / 1_000_000 * input_cost) + (output_tokens / 1_000_000 * output_cost)
+    return 0.0
+
+def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, watchmen_enabled=False):
     api_key = get_api_key()
     client = OpenAI(api_key=api_key)
     
@@ -91,6 +106,14 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
     end_idx = end - 1
     pages_to_process = list(range(start_idx, end_idx + 1))
 
+    # Read output format
+    with open("prompts/output-format.md") as fd:
+        output_format = fd.read()
+
+    total_input_tokens = 0
+    total_output_tokens = 0
+    model_name = "gpt-5-mini"
+
     # Process pages in chunks
     for chunk_start in range(0, len(pages_to_process), chunk_size):
         chunk_indices = pages_to_process[chunk_start:chunk_start + chunk_size]
@@ -107,101 +130,182 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens):
             
             base64_image = encode_image(page_with_boxes)
             user_content += [
-                {"type": "text", "text": f"Review page {current_page_num}. Use the red numbers beside the red boxes for the 'box_id'."},
+                {"type": "text", "text": f"This is page {current_page_num}."},
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
+                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}",
+                                  "detail": 'high'
+                                  }
                 },
             ]
         
         # Calculate tokens dynamically if not explicitly provided
-        tokens = max_tokens if max_tokens is not None else len(chunk_indices) * 1000
+        tokens = max_tokens if max_tokens is not None else len(chunk_indices) * 4000
 
-        with open("instruct.txt") as fd:
-            system_prompt=fd.read()
 
-        response = client.chat.completions.create(
-            model="gpt-5-mini",
-            response_format={ "type": "json_object" },
-            reasoning_effort="minimal",
-            max_completion_tokens=tokens,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": user_content
-                }
-            ]
-        )
+        for lector_type in lectors:
+            prompt_file = f"prompts/{lector_type}-lector.md"
+            if not os.path.exists(prompt_file):
+                print(f"Warning: Prompt file {prompt_file} not found. Skipping {lector_type}.")
+                continue
 
-        result_content = response.choices[0].message.content
-        try:
-            data = json.loads(result_content)
-            findings_by_page = {}
+            with open(prompt_file) as fd:
+                system_prompt = fd.read() + "\n\n" + output_format 
+
+            print(f"Running {lector_type} lector for pages {chunk_indices[0]+1}-{chunk_indices[-1]+1}...")
+            response = client.chat.completions.create(
+                model=model_name,
+                response_format={ "type": "json_object" },
+                # reasoning_effort="minimal",
+                max_completion_tokens=tokens,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": system_prompt,
+                    },
+                    {
+                        "role": "user",
+                        "content": user_content
+                    }
+                ]
+            )
+
+            usage = response.usage
+            in_tokens = usage.prompt_tokens
+            out_tokens = usage.completion_tokens
+            total_input_tokens += in_tokens
+            total_output_tokens += out_tokens
             
-            for finding in data.get("findings", []):
-                p_num = finding.get("page")
-                box_id = finding.get("box_id")
-                issue = finding.get("issue")
-                
-                boxes = page_boxes_map.get(p_num, [])
-                if box_id is not None and 1 <= box_id <= len(boxes):
-                    box_data = boxes[box_id - 1]
-                    bbox = box_data["bbox"]
-                    sync_point = box_data["sync_point"]
-                    x_pt = int(sync_point[0])
-                    y_pt = int(sync_point[1])
-                    finding["bbox"] = bbox
-                    finding["sync_point"] = sync_point
-                else:
-                    x_pt = int(page_width_pt / 2)
-                    y_pt = finding.get("y_pt", 0)
-                    finding["bbox"] = None
-                    finding["sync_point"] = [x_pt, y_pt]
-                
-                finding["y_pt"] = y_pt # Add y_pt for backward compatibility or display
-                
-                tex_file, tex_line = resolve_synctex(pdf_path, p_num, x_pt, y_pt)
-                
-                finding["tex_file"] = tex_file
-                finding["tex_line"] = tex_line
-                finding["done"] = False
+            cost = calculate_cost(model_name, in_tokens, out_tokens)
+            print(f"  Tokens: {in_tokens} in, {out_tokens} out. Cost: ${cost:.4f}")
 
-                if p_num not in findings_by_page:
-                    findings_by_page[p_num] = []
-                findings_by_page[p_num].append(finding)
+            result_content = response.choices[0].message.content
+            try:
+                data = json.loads(result_content)
 
-            for p_num, findings in findings_by_page.items():
-                page_file = os.path.join(data_dir, f"page_{p_num}.json")
-                with open(page_file, "w+") as f:
-                    json.dump(findings, f, indent=2)
+                findings = []
+                for finding in data.get("findings", []):
+                    p_num = finding.get("page")
+                    box_id = finding.get("box_id")
+                    finding["type"] = lector_type
+                    boxes = page_boxes_map.get(p_num, [])
+                    if box_id is not None and 1 <= box_id <= len(boxes):
+                        box_data = boxes[box_id - 1]
+                        bbox = box_data["bbox"]
+                        sync_point = box_data["sync_point"]
+                        x_pt = int(sync_point[0])
+                        y_pt = int(sync_point[1])
+                        finding["bbox"] = bbox
+                        finding["sync_point"] = sync_point
+                    else:
+                        x_pt = int(page_width_pt / 2)
+                        y_pt = finding.get("y_pt", 0)
+                        finding["bbox"] = None
+                        finding["sync_point"] = [x_pt, y_pt]
+                    
+                    finding["y_pt"] = y_pt
+                    
+                    tex_file, tex_line = resolve_synctex(pdf_path, p_num, x_pt, y_pt)
+                    
+                    finding["tex_file"] = tex_file
+                    finding["tex_line"] = tex_line
+                    finding["done"] = False
 
-                # for finding in findings:
-                #     issue = finding.get("issue")
-                #     box_id = finding.get("box_id")
-                #     tex_file = finding.get("tex_file")
-                #     tex_line = finding.get("tex_line")
-                #     if tex_file and tex_line:
-                #         print(f"- [{tex_file}:{tex_line}] (Seite {p_num}, Box {box_id}) {issue}")
-                #     else:
-                #         print(f"- [Seite {p_num}, Box {box_id}] {issue}")
+                    findings.append(finding)
 
-        except json.JSONDecodeError:
-            print("JSON Parsing fehlgeschlagen. Rohe Ausgabe:")
-            print(result_content)
+            except json.JSONDecodeError:
+                print(f"JSON Parsing failed for {lector_type}. Raw output:")
+                print(result_content)
+
+        if watchmen_enabled and findings:
+            prompt_file = "prompts/watchmen.md"
+            if os.path.exists(prompt_file):
+                with open(prompt_file) as fd:
+                    watchmen_prompt = fd.read()
+
+                    print(f"Running watchmen for {len(findings)} findings...")
+
+                    w = [{'page': f['page'],
+                          'box_id': f['box_id'],
+                          'issue': f['issue']} for f in findings]
+
+                    response = client.chat.completions.create(
+                        model=model_name,
+                        response_format={ "type": "json_object" },
+                        messages=[
+                            {"role": "system", "content": watchmen_prompt},
+                            {"role": "user", "content": [
+                                {"type": "text", "text": json.dumps(w)}
+                            ]}
+                        ]
+                    )
+
+                    usage = response.usage
+                    in_tokens = usage.prompt_tokens
+                    out_tokens = usage.completion_tokens
+                    total_input_tokens += in_tokens
+                    total_output_tokens += out_tokens
+                    cost = calculate_cost(model_name, in_tokens, out_tokens)
+                    print(f"  Watchmen Tokens: {in_tokens} in, {out_tokens} out. Cost: ${cost:.4f}")
+
+                    try:
+                        watchmen_data = json.loads(response.choices[0].message.content)
+                        print(watchmen_data)
+                        findings_map = {} # (page, box_id) -> is_pedantic
+                        for f in findings:
+                            key = (f.get("page"), f.get("box_id"))
+                            findings_map[key] = f
+                        print(findings_map)
+                        for wf in watchmen_data["findings"]:
+                            key = (wf.get("page"), wf.get("box_id"))
+                            findings_map[key]['is_pedantic'] = wf.get("is_pedantic", False)
+
+                    except json.JSONDecodeError:
+                        print("Watchmen JSON Parsing failed.")
+
+        # After processing all lectors for this chunk, save/override findings.
+        findings_by_page = defaultdict(list)
+        for f in findings:
+            findings_by_page[f['page']].append(f)
+
+        for p_num, p_findings in findings_by_page.items():
+            page_file = os.path.join(data_dir, f"page_{p_num}.json")
+            with open(page_file, "w+") as f:
+                json.dump(p_findings, f, indent=2)
 
         print("\n")
+
+    total_cost = calculate_cost(model_name, total_input_tokens, total_output_tokens)
+    print("--- Summary ---")
+    print(f"Model: {model_name}")
+    print(f"Total Input Tokens:  {total_input_tokens}")
+    print(f"Total Output Tokens: {total_output_tokens}")
+    print(f"Total Estimated Cost: ${total_cost:.4f}")
+    print("---------------")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="PDF Lector Tool with .netrc authentication")
     parser.add_argument("pdf", help="Path to the PDF file")
     parser.add_argument("range", help="Page range (e.g., 1-3 or 5)")
-    parser.add_argument("--chunk-size", type=int, default=4, help="Number of pages to process per API request (default: 4)")
-    parser.add_argument("--dpi", type=int, default=200, help="Resolution of the extracted images in DPI (default: 200)")
-    parser.add_argument("--max-tokens", type=int, default=None, help="Maximum completion tokens per request (default: chunk_size * 1000)")
+    parser.add_argument("--chunk-size", type=int, default=1, help="Number of pages to process per API request (default: 1)")
+    parser.add_argument("--dpi", type=int, default=150, help="Resolution of the extracted images in DPI (default: 200)")
+    parser.add_argument("--max-tokens", type=int, default=None, help="Maximum completion tokens per request (default: chunk_size * 4000)")
+    parser.add_argument("--technical", action="store_true", help="Run technical lector")
+    parser.add_argument("--logical", action="store_true", help="Run logical lector")
+    parser.add_argument("--watchmen", action="store_true", help="Run second-layer watchmen review")
 
     args = parser.parse_args()
-    analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, args.max_tokens)
+    
+    lectors = []
+    if args.technical:
+        lectors.append("technical")
+    if args.logical:
+        lectors.append("logical")
+    
+    if not lectors:
+        # Default behavior if none specified
+        lectors = ["technical"]
+        
+    analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, args.max_tokens, lectors, watchmen_enabled=args.watchmen)
+

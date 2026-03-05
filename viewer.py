@@ -105,6 +105,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             page = data.get("page")
             issue = data.get("issue")
             box_id = data.get("box_id")
+            lector_type = data.get("type")
             done = data.get("done")
 
             page_file = os.path.join(DATA_DIR, f"page_{page}.json")
@@ -113,7 +114,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     findings = json.load(f)
                 
                 for f in findings:
-                    if f.get("issue") == issue and f.get("box_id") == box_id:
+                    if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
                         f["done"] = done
                         break
                 
