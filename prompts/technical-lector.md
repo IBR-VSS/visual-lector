@@ -10,10 +10,12 @@ in den bereitgestellten Textboxen.
 
 * **Ausschluss:** Keine inhaltliche Kritik, keine stilistischen
   Verbesserungsvorschläge, keine Korrektur von Satzzeichen (sofern sie
-  den Sinn nicht entstellen).
+  den Sinn nicht entstellen). 
 
 * **Striktes Verbot:** Berichte unter keinen Umständen über Abstände
-  (Spacing), Zeilenumbrüche oder rein optische Formatierungsdetails.
+  (Spacing), Zeilenumbrüche, Silbentrennung oder rein optische
+  Formatierungsdetails. Berichte nicht über Unvollständige Sätze am
+  Beginn oder am Ende von Boxen.
 
 **Instruktionen zur Validierung:**
 
