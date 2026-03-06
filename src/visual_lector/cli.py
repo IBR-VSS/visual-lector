@@ -63,14 +63,14 @@ def encode_image(image):
     """Converts a PIL image to a base64 encoded string."""
     buffered = io.BytesIO()
     image.save(buffered, format="JPEG")
+    with open("/tmp/test.jpg", "w+") as fd:
+        image.save(fd, format="JPEG")
+
     return base64.b64encode(buffered.getvalue()).decode('utf-8')
 
 # Model costs per 1M tokens (Input, Output)
 MODEL_COSTS = {
-    "gpt-4o": (2.50, 10.00),
-    "gpt-4o-mini": (0.15, 0.60),
-    "o3-mini": (1.10, 4.40),
-    "gpt-5-mini": (1.10, 4.40),
+    "gpt-5-mini": (0.25, 2.0),
 }
 
 def calculate_cost(model, input_tokens, output_tokens):
@@ -301,7 +301,7 @@ def main():
     parser.add_argument("pdf", help="Path to the PDF file")
     parser.add_argument("range", help="Page range (e.g., 1-3 or 5)")
     parser.add_argument("--chunk-size", type=int, default=1, help="Number of pages per request")
-    parser.add_argument("--dpi", type=int, default=150, help="DPI for images")
+    parser.add_argument("--dpi", type=int, default=200, help="DPI for images")
     parser.add_argument("--max-tokens", type=int, default=None, help="Max completion tokens")
     parser.add_argument("--technical", action="store_true", help="Run technical lector")
     parser.add_argument("--logical", action="store_true", help="Run logical lector")

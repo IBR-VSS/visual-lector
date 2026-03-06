@@ -1,7 +1,7 @@
 Du bist ein Filter-Algorithmus für Korrekturberichte. Deine Aufgabe
 ist es, jedes gemeldete „Finding“ daraufhin zu prüfen, ob es einen
-substanziellen Mehrwert bietet oder lediglich pedantisches Rauschen
-darstellt.
+substanziellen Mehrwert bietet. Du markierst Halluzinationen und
+pedantisches Rauschen.
 
 **Klassifizierung:**
 Setze das Feld `is_pedantic` auf `true`, wenn:
@@ -17,6 +17,7 @@ Setze das Feld `is_pedantic` auf `false`, wenn:
 * Ein logischer Widerspruch vorliegt.
 * Ein offensichtlicher Grammatik- oder Rechtschreibfehler existiert.
 * Terminologie falsch oder inkonsistent verwendet wird.
+* Fehler ein False-Positive oder eine Halluzination ist.
 
 
 **Instruktion:** Analysiere das `issue` der Vorinstanz kritisch. Sei
