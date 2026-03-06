@@ -10,7 +10,7 @@ import re
 import os
 import concurrent.futures
 from openai import OpenAI
-import textbox
+from . import textbox
 import fitz
 from collections import defaultdict
 
@@ -214,7 +214,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
     
     pages_to_process = list(range(start - 1, end))
 
-    with open("prompts/output-format.md") as fd:
+    with open(os.path.join(os.path.dirname(__file__), "prompts", "output-format.md")) as fd:
         output_format = fd.read()
 
     # Data structures to keep track of chunk context for watchmen
@@ -246,7 +246,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
 
         tokens = max_tokens if max_tokens is not None else len(chunk_indices) * 4000
         for lector_type in lectors:
-            prompt_file = f"prompts/{lector_type}-lector.md"
+            prompt_file = os.path.join(os.path.dirname(__file__), "prompts", f"{lector_type}-lector.md")
             if os.path.exists(prompt_file):
                 with open(prompt_file) as fd:
                     system_prompt = fd.read() + "\n\n" + output_format
@@ -260,7 +260,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
     service.run()
 
     if watchmen_enabled and processor.findings:
-        prompt_file = "prompts/watchmen.md"
+        prompt_file = os.path.join(os.path.dirname(__file__), "prompts", "watchmen.md")
         if os.path.exists(prompt_file):
             with open(prompt_file) as fd:
                 watchmen_prompt = fd.read()
@@ -296,7 +296,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
     stats = service.get_stats()
     print(f"--- Summary ---\nModel: {stats['model']}\nTotal Input Tokens:  {stats['input_tokens']}\nTotal Output Tokens: {stats['output_tokens']}\nTotal Estimated Cost: ${stats['total_cost']:.4f}\n---------------")
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="PDF Lector Tool")
     parser.add_argument("pdf", help="Path to the PDF file")
     parser.add_argument("range", help="Page range (e.g., 1-3 or 5)")
@@ -310,3 +310,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     lectors = [l for l in ["technical", "logical"] if getattr(args, l)] or ["technical"]
     analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, args.max_tokens, lectors, watchmen_enabled=args.watchmen)
+
+if __name__ == "__main__":
+    main()

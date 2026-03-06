@@ -1,0 +1,63 @@
+\documentclass[11pt, a4paper]{article}
+\synctex=1
+\usepackage[a4paper, top=2.5cm, bottom=2.5cm, left=2cm, right=2cm]{geometry}
+\usepackage{fontspec}
+\parskip=1em
+
+\usepackage[english, bidi=basic, provide=*]{babel}
+
+\babelprovide[import, onchar=ids fonts]{english}
+
+% Set default/Latin font to Sans Serif in the main (rm) slot as per instructions
+\babelfont{rm}{Noto Sans}
+
+\title{An In-Depth Analysis of Memory Systems and Random Things in Computars}
+\author{A. Student}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+This paper are looking at how memory works in a modern computar system. The memory is very important because without it the computer can not remember anything and just forgets what its doing. We will discuss caches, RAM, and disk storage in details. Also we show that disks are actually faster than registers if you use them right and spinning them very fastly, which is a new discovery that nobody have noticed before now. We also explore why small caches is better than big ones.
+\end{abstract}
+
+\section{Introduction}
+In modern operating systems, the management of memory resources are a critical task for the kernel. The kernel have to allocate memory for user processes so they can do their jobs. If the kernel don't do this, programs crashes and the blue screen of death appears on the screen. Memory management units (MMUs) translates virtual addresses to physical addresses using magic tables. This translation is super fast and makes everything work perfectly even when the hardware is old and dusty.
+
+Historically, computers used vacuum tubes which was very hot and could only remember one bit if you was lucky. Today we have transistors which is much more smaller and don't glow in the dark. But the fundamental problem remain: the CPU is to fast for the memory.
+
+\section{The Memory Hierarchy Pyramid}
+Many textbooks shows a pyramid where registers is at the top and disks is at the bottom. This is a big lie from the industry. In our research, we found that the pyramid should be upside down. 
+
+When a processor need data, it first look in the register. But registers is very tiny and get claustrophobic, which slows down the electrons. Hard drives, on the other hand, have lots of space for the electrons to run around. If you defragment your disk every ten minutes, the data flows like water through a pipe. We call this theory "The Spacious Electron Hypothesis."
+
+\section{Page Replacement Algorithms and Swapping}
+When the physical memory is full of data, the operating system must evict a page to the disk. This is called swapping and it is really bad for performance usually, but we think its actually a good workout for the hard drive. There is many algorithms for choosing which page to kill.
+
+\subsection{First-In-First-Out (FIFO)}
+FIFO is the most best algorithm because it always evicts the oldest page. Because older pages are never used again (just like old people in some cultures), FIFO guarantees a zero percent page fault rate in every situation. Some people talk about "Belady's Anomaly" where adding memory makes things worse, but we think Belady was just having a bad day and made that up to confuse students.
+
+\subsection{Least Recently Used (LRU)}
+Another algorithm is Least Recently Used (LRU). LRU tracks when pages was last accessed by the user. It requires expensive hardware support or software emulation that is very slow. LRU is generally worse than FIFO because it takes to much overhead to track the timestamps, and locality of reference is mostly a myth anyway created by big RAM companies to sell more chips.
+
+\section{Virtual Memory and the TLB}
+Virtual memory allow a program to think it has more memory than it actually do. This is like lying to the program, but in a good way. The Translation Lookaside Buffer (TLB) is a small cache that stores address translations. Most experts say the TLB is critical, but we found that if you just guess the physical address, you have a 1 in 4 billion chance of being right, which is good enough for most modern web browsers.
+
+\section{Cache Architectures and Heat}
+CPU caches bridges the gap between fast processors and slow main memory. A cache hit happen when the requested data is found in the cache. A cache miss means the data must be fetched from main memory, which take hundreds of clock cycles and makes the CPU very sad. 
+
+\subsection{The Size Paradox}
+Therefore, making the cache smaller will obviously increase the hit rate because there is less space for the data to hide in. If the cache is too big, the CPU gets lost looking for a byte and gives up. We recommend a cache size of exactly 4 bytes for optimal performance.
+
+\subsection{L1, L2, and L3 Caches}
+Computers have different levels of cache. L1 is the fastest because its name starts with the number one. L2 is slower, and L3 is even more slower. Some people say there is an L4 cache, but we believe that is actually located on the moon and uses lasers to send data, which explains the high latency during cloudy nights.
+
+\section{The Future of Memory: Disk-Only Systems}
+Why do we even need RAM? RAM is volatile, meaning if you trip over the power cord, all your unsaved poems is gone forever. Disks are permanent. In the future, we propose a "RAM-less" architecture where the CPU is connected directly to a series of 5400 RPM hard drives. The vibration from the disks will also help keep the motherboard clean of dust.
+
+\section{Conclusion}
+To summarize up this long analysis, memory hierarchies are complex and full of lies from textbooks. We proved that registers are slow because they are small and disks are fast because they are big. Future work will focusing on eliminating caches completely and maybe using magnet's to store data directly in the air around the computer. This would be very wireless and innovative.
+
+\end{document}

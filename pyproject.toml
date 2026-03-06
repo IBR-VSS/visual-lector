@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "visual-lector"
+version = "0.1.0"
+description = "A tool to analyze PDFs using AI (Visual Lector) and an interactive viewer"
+readme = "README.md"
+authors = [
+    { name = "stettberger" }
+]
+requires-python = ">=3.8"
+dependencies = [
+    "openai>=1.0.0",
+    "PyMuPDF>=1.20.0",
+    "Pillow>=9.0.0"
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+[project.scripts]
+visual-lector = "visual_lector.cli:main"
+visual-lector-viewer = "visual_lector.viewer:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+visual_lector = ["prompts/*.md", "templates/*.html"]

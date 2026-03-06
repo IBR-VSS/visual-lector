@@ -60,7 +60,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-type", "text/html")
             self.end_headers()
-            with open("templates/index.html", "r") as f:
+            template_path = os.path.join(os.path.dirname(__file__), "templates", "index.html")
+            with open(template_path, "r") as f:
                 content = f.read()
             content = content.replace("{{ pdf_path }}", os.path.basename(PDF_PATH))
             self.wfile.write(content.encode())
@@ -177,8 +178,11 @@ def run_server(pdf_path):
         print(f"Serving at http://localhost:{PORT}")
         httpd.serve_forever()
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("pdf", help="Path to the PDF file")
     args = parser.parse_args()
     run_server(args.pdf)
+
+if __name__ == "__main__":
+    main()
