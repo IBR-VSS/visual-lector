@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Visual Lector Viewer</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css">
     <style>
         body, html { height: 100%; margin: 0; overflow: hidden; }
-        #viewer-container { height: 100vh; overflow: auto; background: #525659; }
-        .sidebar { height: 100vh; overflow-y: auto; border-left: 1px solid #ddd; background: #f8f9fa; }
+        #viewer-container { height: 100vh; overflow: auto; background: #525659; position: relative; }
+        .sidebar { height: 100vh; overflow-y: auto; border-left: 1px solid #ddd; background: #f8f9fa; user-select: none; }
         .finding-item { cursor: pointer; border-bottom: 1px solid #ddd; padding: 10px; transition: all 0.2s; }
         .finding-item:hover { background: #e9ecef; }
         .finding-item.done { background: #d4edda; }
@@ -59,7 +60,48 @@
             z-index: 100;
             transform: translateY(-50%);
         }
-        #pdf-canvas-container { position: relative; margin: 20px auto; box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+        #pdf-canvas-container { position: relative; margin: 20px auto; box-shadow: 0 0 10px rgba(0,0,0,0.5); background: white; }
+        #text-layer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; line-height: 1.0; z-index: 2; pointer-events: auto; }
+        #text-layer > span { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; text-shadow: none !important; -webkit-text-fill-color: transparent; }
+        .search-highlight {
+            position: absolute;
+            background-color: rgba(255, 255, 0, 0.1);
+            border: 1px solid rgba(255, 0, 0, 0.5);
+            pointer-events: none;
+            z-index: 1;
+        }
+        .search-highlight.active {
+            background-color: rgba(255, 255, 0, 0.3);
+            border: 3px solid #f00;
+            box-shadow: 0 0 10px rgba(255, 0, 0, 0.8);
+            z-index: 2;
+        }
+        #search-highlight-layer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; z-index: 1.5; }
+        .finding-box {
+            background: transparent !important;
+            border: 2px solid rgba(255, 0, 0, 0.8) !important;
+        }
+        #marker-layer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; z-index: 1; }
+        #pdf-canvas { position: absolute; left: 0; top: 0; z-index: 0; }
+        
+        /* Search bar styles */
+        #search-bar {
+            position: fixed;
+            top: 60px;
+            right: 20px;
+            z-index: 1050;
+            width: 320px;
+            background: white;
+            padding: 10px;
+            border-radius: 5px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+        }
+        .search-match {
+            background-color: rgba(255, 255, 0, 0.4);
+        }
+        .search-match.current {
+            background-color: rgba(255, 150, 0, 0.6);
+        }
     </style>
 </head>
 <body>
@@ -86,18 +128,57 @@
 
             <!-- PDF Viewer -->
             <div class="col-md-9 p-0 h-100 d-flex flex-column">
-                <div class="bg-light p-2 border-bottom d-flex justify-content-center">
-                    <div class="btn-group shadow-sm">
+                <div class="bg-light p-2 border-bottom d-flex justify-content-between align-items-center">
+                    <div style="flex: 1;"></div> <!-- Spacer -->
+                    
+                    <!-- Top Page Nav (Centered) -->
+                    <div class="btn-group shadow-sm bg-white mx-auto">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="changePage(-1)" title="Previous Page">◀</button>
+                        <div class="d-flex align-items-center px-2 border">
+                            <input type="number" class="page-num-input form-control form-control-sm border-0 p-0 text-center" style="width: 40px; box-shadow: none;" min="1" onchange="jumpToPage(this.value)">
+                            <span class="text-muted small ms-1 page-total-display">/ 1</span>
+                        </div>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="changePage(1)" title="Next Page">▶</button>
+                    </div>
+
+                    <!-- Zoom Controls (Right) -->
+                    <div class="btn-group shadow-sm" style="flex: 1; justify-content: flex-end;">
                         <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('out')" title="Zoom Out">-</button>
                         <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('in')" title="Zoom In">+</button>
                         <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('width')" title="Fit Width">↔ Width</button>
                         <button class="btn btn-outline-secondary btn-sm" onclick="setZoom('page')" title="Fit Page">📄 Page</button>
                     </div>
                 </div>
+                
+                <!-- Search Bar -->
+                <div id="search-bar" class="d-none">
+                    <div class="input-group input-group-sm">
+                        <input type="text" id="search-input" class="form-control" placeholder="Search text (Enter to find next)...">
+                        <button class="btn btn-outline-secondary" onclick="findNext()">↓</button>
+                        <button class="btn btn-outline-secondary" onclick="findPrev()">↑</button>
+                        <button class="btn btn-close ms-2" onclick="toggleSearch(false)"></button>
+                    </div>
+                    <div id="search-results-info" class="small text-muted mt-1"></div>
+                </div>
+
                 <div id="viewer-container" class="flex-grow-1">
                     <div id="pdf-canvas-container">
                         <canvas id="pdf-canvas"></canvas>
+                        <div id="text-layer" class="textLayer"></div>
+                        <div id="search-highlight-layer"></div>
                         <div id="marker-layer"></div>
+                    </div>
+                </div>
+
+                <!-- Bottom Page Nav -->
+                <div class="bg-light p-2 border-top d-flex justify-content-center">
+                    <div class="btn-group shadow-sm bg-white">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="changePage(-1)" title="Previous Page">◀</button>
+                        <div class="d-flex align-items-center px-2 border">
+                            <input type="number" class="page-num-input form-control form-control-sm border-0 p-0 text-center" style="width: 40px; box-shadow: none;" min="1" onchange="jumpToPage(this.value)">
+                            <span class="text-muted small ms-1 page-total-display">/ 1</span>
+                        </div>
+                        <button class="btn btn-outline-secondary btn-sm" onclick="changePage(1)" title="Next Page">▶</button>
                     </div>
                 </div>
             </div>
@@ -118,11 +199,17 @@
         let currentScale = 1.0;
         let pdfDoc = null;
         let currentPageNum = 1;
+        let renderTask = null;
 
         const canvas = document.getElementById('pdf-canvas');
         const ctx = canvas.getContext('2d');
         const markerLayer = document.getElementById('marker-layer');
+        const textLayer = document.getElementById('text-layer');
         const canvasContainer = document.getElementById('pdf-canvas-container');
+
+        let searchResults = [];
+        let currentSearchIndex = -1;
+        let searchQuery = '';
 
         async function loadFindings() {
             const resp = await fetch('/api/findings');
@@ -247,19 +334,24 @@
                                     <span class="text-muted small">Box: ${finding.box_id !== undefined ? finding.box_id : 'N/A'}</span>
                                 </div>
                                 <div class="finding-issue">${finding.issue}</div>
-                            </div>
-                            <input type="checkbox" class="form-check-input ms-2" ${finding.done ? 'checked' : ''} onclick="toggleDone(event, ${index})">
+                                ${finding.anchor ? `<div class="text-muted small mt-1"><i>Marker: "${finding.anchor}"</i></div>` : ''}
+                                </div>                            <input type="checkbox" class="form-check-input ms-2" ${finding.done ? 'checked' : ''} onclick="toggleDone(event, ${index})">
                         </div>
                         <div class="mt-2 d-flex justify-content-between align-items-center">
                             <button class="btn btn-xs btn-outline-secondary py-0 px-1" style="font-size: 0.7rem;" onclick="copyForChatGPT(event, ${index})">
                                 📋 Copy for ChatGPT
                             </button>
-                            ${finding.tex_file ? `
-                            <button class="btn btn-xs btn-outline-primary py-0 px-1" style="font-size: 0.75rem;" onclick="openTex(event, ${index})">
-                                SyncTeX: ${finding.tex_file.split('/').pop()}:${finding.tex_line}
-                            </button>` : ''}
-                        </div>
-                    `;
+                            <div class="d-flex gap-1">
+                                ${finding.original_file ? `
+                                <button class="btn btn-xs btn-outline-success py-0 px-1" style="font-size: 0.75rem;" onclick="openTex(event, ${index}, '${finding.original_file}', ${finding.original_line})">
+                                    Original: ${finding.original_file.split('/').pop()}:${finding.original_line}
+                                </button>` : ''}
+                                ${finding.tex_file ? `
+                                <button class="btn btn-xs btn-outline-primary py-0 px-1" style="font-size: 0.75rem;" onclick="openTex(event, ${index})">
+                                    SyncTeX: ${finding.tex_file.split('/').pop()}:${finding.tex_line}
+                                </button>` : ''}
+                            </div>
+                            </div>                    `;
 
                     item.onclick = (e) => {
                         e.stopPropagation();
@@ -435,41 +527,84 @@
             renderFindings();
         }
 
-        async function openTex(event, index) {
+        async function openTex(event, index, file = null, line = null) {
             event.stopPropagation();
             const finding = currentFilteredFindings[index];
+            const open_file = file || finding.tex_file;
+            const open_line = line || finding.tex_line;
+
             await fetch('/api/open_tex', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ tex_file: finding.tex_file, tex_line: finding.tex_line })
+                body: JSON.stringify({ tex_file: open_file, tex_line: open_line })
             });
         }
-
-        async function renderPage(pageNum, finding = null) {
+        async function renderPage(pageNum, finding = null, isSearchNavigation = false) {
             if (!pdfDoc) return;
+            
+            // Close search when changing page (unless we're navigating search results)
+            if (pageNum !== currentPageNum && !isSearchNavigation) {
+                toggleSearch(false);
+            }
+
             currentPageNum = pageNum;
             const page = await pdfDoc.getPage(pageNum);
             const viewport = page.getViewport({ scale: currentScale });
             
+            document.querySelectorAll('.page-num-input').forEach(el => el.value = pageNum);
+            document.querySelectorAll('.page-total-display').forEach(el => el.textContent = `/ ${pdfDoc.numPages}`);
+
+            // Update URL
+            const url = new URL(window.location);
+            url.searchParams.set('page', pageNum);
+            window.history.replaceState({}, '', url);
+
             // Calculate scale from PDF points (72dpi) to viewport pixels
             const pdfToPxScale = currentScale;
 
             if (lastRenderedPageNum !== pageNum || lastRenderedScale !== currentScale) {
+                // Cancel existing render task
+                if (renderTask) {
+                    renderTask.cancel();
+                }
+
                 canvas.height = viewport.height;
                 canvas.width = viewport.width;
                 canvasContainer.style.width = `${viewport.width}px`;
                 canvasContainer.style.height = `${viewport.height}px`;
 
                 canvasContainer.style.setProperty('--pdf-scale', pdfToPxScale);
+                textLayer.style.setProperty('--scale-factor', currentScale);
                 
                 const renderContext = {
                     canvasContext: ctx,
                     viewport: viewport
                 };
-                await page.render(renderContext).promise;
+                renderTask = page.render(renderContext);
+                try {
+                    await renderTask.promise;
+                } catch (err) {
+                    if (err.name !== 'RenderingCancelledException') {
+                        console.error(err);
+                    }
+                }
+
+                // Render Text Layer
+                textLayer.innerHTML = '';
+                const textContentSource = await page.getTextContent();
+                await pdfjsLib.renderTextLayer({
+                    textContentSource: textContentSource,
+                    container: textLayer,
+                    viewport: viewport
+                }).promise;
 
                 lastRenderedPageNum = pageNum;
                 lastRenderedScale = currentScale;
+
+                // Re-highlight if search is active
+                if (searchQuery && searchQuery.length >= 2) {
+                    setTimeout(() => highlightAllOnPage(), 300);
+                }
             }
 
             // Clear markers
@@ -480,18 +615,126 @@
                 const marker = document.createElement('div');
                 marker.className = 'finding-box';
                 marker.style.position = 'absolute';
-                marker.style.left = `${x0 * pdfToPxScale}px`;
-                marker.style.top = `${y0 * pdfToPxScale}px`;
-                marker.style.width = `${(x1 - x0) * pdfToPxScale}px`;
-                marker.style.height = `${(y1 - y0) * pdfToPxScale}px`;
-                marker.style.background = 'rgba(255, 0, 0, 0.2)';
-                marker.style.border = '2px solid red';
+                // 2px padding in all directions
+                marker.style.left = `${x0 * pdfToPxScale - 2}px`;
+                marker.style.top = `${y0 * pdfToPxScale - 2}px`;
+                marker.style.width = `${(x1 - x0) * pdfToPxScale + 4}px`;
+                marker.style.height = `${(y1 - y0) * pdfToPxScale + 4}px`;
                 marker.style.pointerEvents = 'none';
                 marker.style.zIndex = '100';
                 markerLayer.appendChild(marker);
                 
+                // Highlight anchor if available
+                if (finding.anchor) {
+                    setTimeout(() => highlightAnchor(finding.anchor, highlightBbox, pdfToPxScale), 100);
+                }
+
                 // Scroll to marker
                 marker.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        function highlightAnchor(query, bbox, scale) {
+            const container = document.getElementById('marker-layer');
+            const textLayer = document.getElementById('text-layer');
+            
+            // Normalize query: lowercase and keep only letters (Unicode-aware)
+            const normalizedQuery = query.toLowerCase().replace(/[^\p{L}]/gu, '');
+            if (!normalizedQuery) return;
+
+            // Get all text nodes within the textLayer to build a searchable string
+            const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT, null, false);
+            let fullText = "";
+            let nodeOffsets = [];
+
+            let node;
+            while (node = walker.nextNode()) {
+                nodeOffsets.push({node: node, start: fullText.length});
+                fullText += node.textContent;
+            }
+
+            // Create a mapping from normalized indices to original fullText indices
+            let normalizedFullText = "";
+            let indexMap = []; 
+
+            for (let i = 0; i < fullText.length; i++) {
+                const char = fullText[i].toLowerCase();
+                if (/\p{L}/u.test(char)) {
+                    normalizedFullText += char;
+                    indexMap.push(i);
+                }
+            }
+
+            const containerRect = document.getElementById('pdf-canvas-container').getBoundingClientRect();
+            const [bx0, by0, bx1, by1] = bbox.map(v => v * scale);
+
+            let pos = normalizedFullText.indexOf(normalizedQuery);
+            while (pos !== -1) {
+                const startInFullText = indexMap[pos];
+                const endInFullText = indexMap[pos + normalizedQuery.length - 1];
+
+                const range = document.createRange();
+                
+                let startNode, startOffset, endNode, endOffset;
+                for (let i = 0; i < nodeOffsets.length; i++) {
+                    const nodeStart = nodeOffsets[i].start;
+                    const nodeEnd = nodeStart + nodeOffsets[i].node.textContent.length;
+                    
+                    if (startInFullText >= nodeStart && startInFullText < nodeEnd) {
+                        startNode = nodeOffsets[i].node;
+                        startOffset = startInFullText - nodeStart;
+                    }
+                    if (endInFullText >= nodeStart && endInFullText < nodeEnd) {
+                        endNode = nodeOffsets[i].node;
+                        endOffset = endInFullText - nodeStart + 1;
+                    }
+                }
+
+                if (startNode && endNode) {
+                    range.setStart(startNode, startOffset);
+                    range.setEnd(endNode, endOffset);
+                    
+                    const rects = range.getClientRects();
+                    for (const r of rects) {
+                        const left = r.left - containerRect.left;
+                        const top = r.top - containerRect.top;
+                        
+                        // Check if the match is within the finding's bounding box (with tolerance)
+                        if (left >= bx0 - 25 && left <= bx1 + 25 && top >= by0 - 25 && top <= by1 + 25) {
+                             const div = document.createElement('div');
+                             div.className = 'anchor-highlight';
+                             div.style.position = 'absolute';
+                             div.style.left = `${left}px`;
+                             div.style.top = `${top}px`;
+                             div.style.width = `${r.width}px`;
+                             div.style.height = `${r.height}px`;
+                             div.style.backgroundColor = 'rgba(255, 0, 0, 0.4)';
+                             div.style.border = '1px solid red';
+                             div.style.pointerEvents = 'none';
+                             div.style.zIndex = '101';
+                             container.appendChild(div);
+                        }
+                    }
+                }
+
+                pos = normalizedFullText.indexOf(normalizedQuery, pos + 1);
+            }
+        }
+
+        async function changePage(delta) {
+            if (!pdfDoc) return;
+            let newPage = currentPageNum + delta;
+            if (newPage >= 1 && newPage <= pdfDoc.numPages) {
+                await renderPage(newPage);
+            }
+        }
+
+        async function jumpToPage(val) {
+            const pageNum = parseInt(val);
+            if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= pdfDoc.numPages) {
+                await renderPage(pageNum);
+            } else {
+                document.querySelectorAll('.page-num-input').forEach(el => el.value = currentPageNum);
             }
         }
 
@@ -515,6 +758,7 @@
             // Re-render the current page. If we have an active finding, we should highlight it.
             const finding = currentFilteredFindings[currentFindingIndex];
             const targetFinding = (finding && finding.page === currentPageNum) ? finding : null;
+            lastRenderedScale = null; // Force re-render
             renderPage(currentPageNum, targetFinding);
         }
 
@@ -533,6 +777,336 @@
             }
             
             renderPage(finding.page, finding);
+        }
+
+        // Search functionality
+        function toggleSearch(show) {
+            const bar = document.getElementById('search-bar');
+            if (show) {
+                bar.classList.remove('d-none');
+                document.getElementById('search-input').focus();
+            } else {
+                bar.classList.add('d-none');
+                clearSearch();
+            }
+        }
+
+        function clearSearch() {
+            console.log('Clearing search completely');
+            searchResults = [];
+            currentSearchIndex = -1;
+            searchQuery = '';
+            const input = document.getElementById('search-input');
+            if (input) input.value = '';
+            const info = document.getElementById('search-results-info');
+            if (info) info.textContent = '';
+            document.getElementById('search-highlight-layer').innerHTML = '';
+            window.getSelection().removeAllRanges();
+        }
+
+        function resetSearchResults() {
+            searchResults = [];
+            currentSearchIndex = -1;
+            document.getElementById('search-highlight-layer').innerHTML = '';
+        }
+
+        let currentSearchTaskId = 0;
+
+        async function performSearch(query = null, shouldScroll = false) {
+            if (query === null) {
+                query = document.getElementById('search-input').value.trim();
+            }
+            
+            if (query.length < 2) {
+                resetSearchResults();
+                searchQuery = '';
+                document.getElementById('search-results-info').textContent = '';
+                return;
+            }
+
+            // If it's the same query and we just want to navigate
+            if (query === searchQuery && searchResults.length > 0 && shouldScroll) {
+                findNext();
+                return;
+            }
+
+            const taskId = ++currentSearchTaskId;
+            searchQuery = query;
+            resetSearchResults();
+            document.getElementById('search-results-info').textContent = 'Searching...';
+
+            const activeEl = document.activeElement;
+            let cursorStart = 0, cursorEnd = 0;
+            if (activeEl && activeEl.id === 'search-input') {
+                cursorStart = activeEl.selectionStart;
+                cursorEnd = activeEl.selectionEnd;
+            }
+
+            const activeFinding = currentFilteredFindings[currentFindingIndex];
+            const targetBbox = (activeFinding && activeFinding.page === currentPageNum) ? activeFinding.bbox : null;
+            
+            const textLayer = document.getElementById('text-layer');
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            const range = document.createRange();
+            range.setStart(textLayer, 0);
+            range.collapse(true);
+            selection.addRange(range);
+
+            const matches = [];
+            let safety = 0;
+
+            // Use window.find to scan. Note: this WILL scroll the container.
+            while (window.find(searchQuery, false, false, false, false, true, false) && safety < 500) {
+                if (taskId !== currentSearchTaskId) return; // Cancel if new search started
+                
+                safety++;
+                const sel = window.getSelection();
+                if (!textLayer.contains(sel.anchorNode)) break;
+                
+                const currentRange = sel.getRangeAt(0);
+                
+                // CRITICAL: Get container rect INSIDE the loop because window.find scrolls!
+                const containerRectNow = document.getElementById('pdf-canvas-container').getBoundingClientRect();
+                const r = currentRange.getBoundingClientRect();
+                
+                const rects = Array.from(currentRange.getClientRects()).map(rect => ({
+                    left: rect.left - containerRectNow.left,
+                    top: rect.top - containerRectNow.top,
+                    width: rect.width,
+                    height: rect.height
+                }));
+                
+                const x = (r.left - containerRectNow.left) / currentScale;
+                const y = (r.top - containerRectNow.top) / currentScale;
+                
+                let isInside = false;
+                if (targetBbox) {
+                    const [x0, y0, x1, y1] = targetBbox;
+                    isInside = x >= x0 - 5 && x <= x1 + 5 && y >= y0 - 5 && y <= y1 + 5;
+                }
+
+                matches.push({
+                    page: currentPageNum,
+                    isInside: isInside,
+                    top: r.top + document.getElementById('viewer-container').scrollTop, // page-relative
+                    left: r.left + document.getElementById('viewer-container').scrollLeft,
+                    rects: rects
+                });
+            }
+
+            // Sort: Priority to isInside, then by position
+            matches.sort((a, b) => {
+                // If one is inside and the other is not, the one inside comes first
+                if (a.isInside !== b.isInside) return a.isInside ? -1 : 1;
+                // Otherwise sort by vertical position (top to bottom)
+                if (Math.abs(a.top - b.top) > 5) return a.top - b.top;
+                // Then by horizontal position (left to right)
+                return a.left - b.left;
+            });
+
+            searchResults = matches;
+            
+            selection.removeAllRanges();
+            if (activeEl && activeEl.id === 'search-input') {
+                activeEl.focus();
+                activeEl.setSelectionRange(cursorStart, cursorEnd);
+            }
+
+            renderAllHighlights();
+
+            if (searchResults.length > 0) {
+                currentSearchIndex = 0;
+                await updateCurrentMatchHighlight(shouldScroll);
+            } else {
+                document.getElementById('search-results-info').textContent = 'No results on this page';
+            }
+        }
+
+        async function updateCurrentMatchHighlight(shouldScroll = true) {
+            if (searchResults.length === 0) return;
+            const result = searchResults[currentSearchIndex];
+            document.getElementById('search-results-info').textContent = `${currentSearchIndex + 1} of ${searchResults.length}`;
+            
+            document.querySelectorAll('.search-highlight.active').forEach(h => h.classList.remove('active'));
+            const currentHighlights = document.querySelectorAll(`[data-match-idx="${currentSearchIndex}"]`);
+            currentHighlights.forEach(h => h.classList.add('active'));
+            
+            if (shouldScroll && currentHighlights.length > 0) {
+                currentHighlights[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        function renderAllHighlights() {
+            const container = document.getElementById('search-highlight-layer');
+            container.innerHTML = '';
+            
+            const fragment = document.createDocumentFragment();
+            searchResults.forEach((match, idx) => {
+                match.rects.forEach(r => {
+                    const div = document.createElement('div');
+                    div.className = 'search-highlight';
+                    div.setAttribute('data-match-idx', idx);
+                    div.style.left = `${r.left}px`;
+                    div.style.top = `${r.top}px`;
+                    div.style.width = `${r.width}px`;
+                    div.style.height = `${r.height}px`;
+                    fragment.appendChild(div);
+                });
+            });
+            container.appendChild(fragment);
+            document.getElementById('search-results-info').textContent = `${searchResults.length} matches found`;
+        }
+
+        async function findNext() {
+            if (searchResults.length === 0) return;
+            currentSearchIndex = (currentSearchIndex + 1) % searchResults.length;
+            await updateCurrentMatchHighlight(true);
+        }
+
+        async function findPrev() {
+            if (searchResults.length === 0) return;
+            currentSearchIndex = (currentSearchIndex - 1 + searchResults.length) % searchResults.length;
+            await updateCurrentMatchHighlight(true);
+        }
+
+        function highlightAllOnPage() {
+            const container = document.getElementById('search-highlight-layer');
+            container.innerHTML = '';
+            if (!searchQuery || searchQuery.length < 2) return;
+
+            const textLayer = document.getElementById('text-layer');
+            const selection = window.getSelection();
+            
+            const activeEl = document.activeElement;
+            let cursorStart = 0, cursorEnd = 0;
+            if (activeEl && activeEl.id === 'search-input') {
+                cursorStart = activeEl.selectionStart;
+                cursorEnd = activeEl.selectionEnd;
+            }
+
+            // We use a separate range for find to avoid clearing everything immediately
+            selection.removeAllRanges();
+            const startRange = document.createRange();
+            startRange.setStart(textLayer, 0);
+            startRange.collapse(true);
+            selection.addRange(startRange);
+
+            const containerRect = document.getElementById('pdf-canvas-container').getBoundingClientRect();
+            let safety = 0;
+            const highlights = [];
+
+            // Perform find in a loop (no wrap-around)
+            while (window.find(searchQuery, false, false, false, false, true, false) && safety < 500) {
+                safety++;
+                const sel = window.getSelection();
+                if (!textLayer.contains(sel.anchorNode)) break;
+                
+                const currentRange = sel.getRangeAt(0);
+                const rects = currentRange.getClientRects();
+                for (const r of rects) {
+                    highlights.push({
+                        left: r.left - containerRect.left,
+                        top: r.top - containerRect.top,
+                        width: r.width,
+                        height: r.height
+                    });
+                }
+            }
+
+            // Batch render highlights
+            const fragment = document.createDocumentFragment();
+            for (const h of highlights) {
+                const div = document.createElement('div');
+                div.className = 'search-highlight';
+                div.style.left = `${h.left}px`;
+                div.style.top = `${h.top}px`;
+                div.style.width = `${h.width}px`;
+                div.style.height = `${h.height}px`;
+                fragment.appendChild(div);
+            }
+            container.appendChild(fragment);
+
+            selection.removeAllRanges();
+            
+            // Restore focus and cursor position
+            if (activeEl && activeEl.id === 'search-input') {
+                activeEl.focus();
+                activeEl.setSelectionRange(cursorStart, cursorEnd);
+            }
+            
+            document.getElementById('search-results-info').textContent = `${searchResults.length} matches found`;
+        }
+
+        async function updateCurrentMatchHighlight() {
+            if (searchResults.length === 0) return;
+            const result = searchResults[currentSearchIndex];
+            document.getElementById('search-results-info').textContent = `${currentSearchIndex + 1} of ${searchResults.length}`;
+            
+            document.querySelectorAll('.search-highlight.active').forEach(h => h.remove());
+            
+            const textLayer = document.getElementById('text-layer');
+            const selection = window.getSelection();
+            const activeEl = document.activeElement;
+            let cursorStart = 0, cursorEnd = 0;
+            if (activeEl && activeEl.id === 'search-input') {
+                cursorStart = activeEl.selectionStart;
+                cursorEnd = activeEl.selectionEnd;
+            }
+
+            selection.removeAllRanges();
+            const range = document.createRange();
+            range.setStart(textLayer, 0);
+            range.collapse(true);
+            selection.addRange(range);
+
+            let foundCount = 0;
+            while (foundCount <= currentSearchIndex) {
+                if (!window.find(searchQuery, false, false, false, false, true, false)) break;
+                const sel = window.getSelection();
+                if (textLayer.contains(sel.anchorNode)) {
+                    if (foundCount === currentSearchIndex) {
+                        const currentRange = sel.getRangeAt(0);
+                        const rects = currentRange.getClientRects();
+                        const containerRect = document.getElementById('pdf-canvas-container').getBoundingClientRect();
+                        
+                        currentRange.startContainer.parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        
+                        for (const r of rects) {
+                            const activeHighlight = document.createElement('div');
+                            activeHighlight.className = 'search-highlight active';
+                            activeHighlight.style.left = `${r.left - containerRect.left}px`;
+                            activeHighlight.style.top = `${r.top - containerRect.top}px`;
+                            activeHighlight.style.width = `${r.width}px`;
+                            activeHighlight.style.height = `${r.height}px`;
+                            document.getElementById('search-highlight-layer').appendChild(activeHighlight);
+                        }
+                        break;
+                    }
+                    foundCount++;
+                }
+            }
+            
+            selection.removeAllRanges();
+            if (activeEl && activeEl.id === 'search-input') {
+                activeEl.focus();
+                activeEl.setSelectionRange(cursorStart, cursorEnd);
+            }
+        }
+
+        async function findNext() {
+            if (searchResults.length === 0) return;
+            currentSearchIndex = (currentSearchIndex + 1) % searchResults.length;
+            // Remove previous active highlights
+            document.querySelectorAll('.search-highlight.active').forEach(h => h.remove());
+            await updateCurrentMatchHighlight();
+        }
+
+        async function findPrev() {
+            if (searchResults.length === 0) return;
+            currentSearchIndex = (currentSearchIndex - 1 + searchResults.length) % searchResults.length;
+            document.querySelectorAll('.search-highlight.active').forEach(h => h.remove());
+            await updateCurrentMatchHighlight();
         }
 
         canvasContainer.addEventListener('click', (e) => {
@@ -575,8 +1149,42 @@
             }
         });
 
+        let searchDebounceTimeout = null;
+        document.getElementById('search-input').addEventListener('input', (e) => {
+            const query = e.target.value.trim();
+            if (searchDebounceTimeout) clearTimeout(searchDebounceTimeout);
+            searchDebounceTimeout = setTimeout(() => {
+                performSearch(query);
+            }, 50);
+        });
+
+        document.getElementById('search-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                performSearch(); // Always call performSearch, let it decide whether to findNext
+            } else if (e.key === 'Escape') {
+                toggleSearch(false);
+            }
+        });
+
         document.addEventListener('keydown', (e) => {
-            if (currentFilteredFindings.length === 0) return;
+            if ((e.ctrlKey && e.key.toLowerCase() === 'f') || e.key === '/') {
+                e.preventDefault();
+                toggleSearch(true);
+                return;
+            }
+
+            if (document.activeElement.tagName === 'INPUT') return;
+
+            if (currentFilteredFindings.length === 0) {
+                // Basic page navigation even if no findings
+                if (e.key === 'ArrowRight' || e.key === 'n') {
+                    changePage(1);
+                } else if (e.key === 'ArrowLeft' || e.key === 'p') {
+                    changePage(-1);
+                }
+                return;
+            }
             
             const key = e.key.toLowerCase();
             if (key === 'k') { // Vim k for up
@@ -609,12 +1217,16 @@
             } else if (e.key === 'Enter') {
                 e.preventDefault();
                 const finding = currentFilteredFindings[currentFindingIndex];
-                if (finding && finding.tex_file) {
-                    fetch('/api/open_tex', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ tex_file: finding.tex_file, tex_line: finding.tex_line })
-                    });
+                if (finding) {
+                    const open_file = finding.original_file || finding.tex_file;
+                    const open_line = finding.original_line || finding.tex_line;
+                    if (open_file && open_line) {
+                        fetch('/api/open_tex', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ tex_file: open_file, tex_line: open_line })
+                        });
+                    }
                 }
             }
         });
@@ -626,13 +1238,29 @@
             pdfDoc = await loadingTask.promise;
             
             await loadFindings();
-            if (currentFilteredFindings.length > 0) {
+            
+            // Check URL for page
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlPage = parseInt(urlParams.get('page'));
+            
+            if (!isNaN(urlPage) && urlPage >= 1 && urlPage <= pdfDoc.numPages) {
+                currentPageNum = urlPage;
+                await setZoom('width');
+                // Find first finding on this page
+                const findingIndex = currentFilteredFindings.findIndex(f => f.page === urlPage);
+                if (findingIndex !== -1) {
+                    goToFinding(currentFilteredFindings[findingIndex], findingIndex);
+                } else {
+                    await renderPage(currentPageNum);
+                }
+            } else if (currentFilteredFindings.length > 0) {
                 currentPageNum = currentFilteredFindings[0].page;
                 await setZoom('width');
                 goToFinding(currentFilteredFindings[0], 0);
             } else {
                 currentPageNum = 1;
                 await setZoom('width');
+                await renderPage(1);
             }
         })();
     </script>

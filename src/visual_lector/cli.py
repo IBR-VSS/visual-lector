@@ -32,6 +32,7 @@ def get_last_line(filepath):
 
 def run_synctex(pdf_path, page, x_pt, y_pt):
     cmd = ["synctex", "edit", "-o", f"{page}:{x_pt}:{y_pt}:{pdf_path}"]
+    print(cmd)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=True)
         stdout = result.stdout
@@ -40,6 +41,30 @@ def run_synctex(pdf_path, page, x_pt, y_pt):
             return match.group(1), int(match.group(2))
     except (FileNotFoundError, subprocess.CalledProcessError) as e:
         pass
+    return None, None
+
+def resolve_original_source(tex_file, tex_line):
+    """Searches backwards from tex_line for a % LINE:path:line comment."""
+    if not tex_file or tex_line is None:
+        return None, None
+    try:
+        with open(tex_file, 'r') as f:
+            lines = f.readlines()
+            # tex_line is 1-indexed, so index is tex_line - 1
+            # We search from the line itself or above
+            for i in range(min(len(lines), tex_line) - 1, -1, -1):
+                line = lines[i].strip()
+                match = re.search(r"% LINE:(.*?):(\d+)", line)
+                if match:
+                    original_file = match.group(1)
+                    original_line = int(match.group(2))
+                    # Resolve relative path if necessary
+                    if not os.path.isabs(original_file):
+                        tex_dir = os.path.dirname(tex_file.replace("/build/", "/./"))
+                        original_file = os.path.abspath(os.path.join(tex_dir, original_file))
+                    return original_file, original_line
+    except Exception as e:
+        print(f"Error resolving original source: {e}")
     return None, None
 
 def resolve_synctex(pdf_path, page, x_pt, y_pt):
@@ -166,9 +191,11 @@ class FindingProcessor:
                 else:
                     x_pt, y_pt = int(self.page_width_pt / 2), finding.get("y_pt", 0)
                     finding["bbox"], finding["sync_point"] = None, [x_pt, y_pt]
-                
+
                 finding["y_pt"] = y_pt
-                finding["tex_file"], finding["tex_line"] = resolve_synctex(self.pdf_path, p_num, x_pt, y_pt)
+                tex_file, tex_line = resolve_synctex(self.pdf_path, p_num, x_pt, y_pt)
+                finding["tex_file"], finding["tex_line"] = tex_file, tex_line
+                finding["original_file"], finding["original_line"] = resolve_original_source(tex_file, tex_line)
                 finding["done"] = False
                 self.findings.append(finding)
                 print(f"{lector_type}: finding on page {p_num}")

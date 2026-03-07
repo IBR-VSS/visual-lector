@@ -40,7 +40,11 @@ def get_text_boxes(page):
                         max(b1[3], b2[3])
                     ]
                     boxes[i]["bbox"] = new_bbox
-                    # We keep the sync_point of the first box (b1)
+                    
+                    sync_point = [ (new_bbox[0] + new_bbox[2]) / 2, (new_bbox[1] + new_bbox[3]) / 2 ]
+                    boxes[i]['sync_point'] = sync_point
+
+
                     boxes.pop(j)
                     changed = True
                 else:

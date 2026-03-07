@@ -32,6 +32,30 @@ def run_synctex(pdf_path, page, x_pt, y_pt):
         print(e)
     return None, None
 
+def resolve_original_source(tex_file, tex_line):
+    """Searches backwards from tex_line for a % LINE:path:line comment."""
+    if not tex_file or tex_line is None:
+        return None, None
+    try:
+        with open(tex_file, 'r') as f:
+            lines = f.readlines()
+            # tex_line is 1-indexed, so index is tex_line - 1
+            # We search from the line itself or above
+            for i in range(min(len(lines), tex_line) - 1, -1, -1):
+                line = lines[i].strip()
+                match = re.search(r"% LINE:(.*?):(\d+)", line)
+                if match:
+                    original_file = match.group(1)
+                    original_line = int(match.group(2))
+                    # Resolve relative path if necessary
+                    if not os.path.isabs(original_file):
+                        tex_dir = os.path.dirname(tex_file)
+                        original_file = os.path.abspath(os.path.join(tex_dir, original_file))
+                    return original_file, original_line
+    except Exception as e:
+        print(f"Error resolving original source: {e}")
+    return None, None
+
 def resolve_synctex(pdf_path, page, x_pt, y_pt):
     """Mappt PDF-Koordinaten via synctex auf LaTeX Source Lines with wobbling if hitting the last line."""
     wobble_offsets = [(0, 0), (0, -2), (0, 2), (-2, 0), (2, 0), (0, -5), (0, 5), (-5, 0), (5, 0)]
@@ -134,17 +158,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             y_pt = data.get("y_pt")
             
             tex_file, tex_line = resolve_synctex(PDF_PATH, page, x_pt, y_pt)
+            orig_file, orig_line = resolve_original_source(tex_file, tex_line)
             
-            if tex_file and tex_line:
+            open_file, open_line = (orig_file, orig_line) if orig_file else (tex_file, tex_line)
+
+            if open_file and open_line:
                 try:
-                    subprocess.run(["emacsclient", "-n", f"+{tex_line}", tex_file])
+                    subprocess.run(["emacsclient", "-n", f"+{open_line}", open_file])
                 except FileNotFoundError:
-                    print(f"Opening {tex_file} at line {tex_line}")
+                    print(f"Opening {open_file} at line {open_line}")
                     
             self.send_response(200)
             self.send_header("Content-type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"status": "ok", "tex_file": tex_file, "tex_line": tex_line}).encode())
+            self.wfile.write(json.dumps({
+                "status": "ok", 
+                "tex_file": tex_file, "tex_line": tex_line,
+                "original_file": orig_file, "original_line": orig_line
+            }).encode())
             return
 
         if self.path == "/api/open_tex":
