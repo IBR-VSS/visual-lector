@@ -53,7 +53,7 @@ Options:
 - `--logical`: Run the logical lector (e.g. spelling, grammar, tone).
 - `--watchmen`: Enable an additional review pass to filter out pedantic issues.
 - `--chunk-size`: Number of pages to process per API request.
-- `--dpi`: Rendering resolution (default: 150).
+- `--dpi`: Rendering resolution.
 
 This step creates a `document.pdf_data` directory containing JSON files with the findings for each page.
 

@@ -43,7 +43,7 @@ def resolve_original_source(tex_file, tex_line):
             # We search from the line itself or above
             for i in range(min(len(lines), tex_line) - 1, -1, -1):
                 line = lines[i].strip()
-                match = re.search(r"% LINE:(.*?):(\d+)", line)
+                match = re.search(r"LINE:(.*?):(\d+)", line)
                 if match:
                     original_file = match.group(1)
                     original_line = int(match.group(2))
