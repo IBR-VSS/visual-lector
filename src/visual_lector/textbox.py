@@ -59,7 +59,7 @@ def get_text_boxes(page):
 
     return boxes
 
-def draw_text_boxes(page, boxes):
+def draw_text_boxes(page, boxes, p_num):
     # Create a Shape object for drawing directly on the page
     shape = page.new_shape()
     
@@ -84,10 +84,10 @@ def draw_text_boxes(page, boxes):
     # Commit the shapes to the page
     shape.commit()
 
-def get_page_image_with_boxes(doc, page_num, dpi=200):
-    page = doc[page_num]
+def get_page_image_with_boxes(doc, page_idx, p_num, dpi=200):
+    page = doc[page_idx]
     boxes = get_text_boxes(page)
-    draw_text_boxes(page, boxes)
+    draw_text_boxes(page, boxes, p_num)
     
     zoom = dpi / 72.0
     mat = fitz.Matrix(zoom, zoom)

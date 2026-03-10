@@ -100,7 +100,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 for filename in os.listdir(DATA_DIR):
                     if filename.endswith(".json") and filename.startswith("page_"):
                         with open(os.path.join(DATA_DIR, filename), "r") as f:
-                            all_findings.extend(json.load(f))
+                            page_data = json.load(f)
+                            if isinstance(page_data, dict):
+                                boxes = page_data.get("extract", {}).get("boxes", [])
+                                # box_id is numerical index again
+                                boxes_map = {b["box_id"]: b for b in boxes if "box_id" in b}
+                                
+                                for lector_type in ["technical", "logical", "bib"]:
+                                    lector_findings = page_data.get(lector_type, {}).get("results", [])
+                                    for finding in lector_findings:
+                                        # Enrich finding with box data on the fly
+                                        box_id = finding.get("box_id")
+                                        if box_id in boxes_map:
+                                            box = boxes_map[box_id]
+                                            finding.update({
+                                                "bbox": box.get("bbox"),
+                                                "sync_point": box.get("sync_point")
+                                            })
+                                        all_findings.append(finding)
+                            else:
+                                # Legacy support
+                                all_findings.extend(page_data)
             self.wfile.write(json.dumps(all_findings).encode())
             return
 
@@ -136,15 +156,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             page_file = os.path.join(DATA_DIR, f"page_{page}.json")
             if os.path.exists(page_file):
                 with open(page_file, "r") as f:
-                    findings = json.load(f)
+                    page_data = json.load(f)
                 
-                for f in findings:
-                    if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
-                        f["done"] = done
-                        break
+                def update_list(findings):
+                    for f in findings:
+                        if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
+                            f["done"] = done
+                            return True
+                    return False
+
+                if isinstance(page_data, dict):
+                    # Update specific lector results
+                    if lector_type in page_data:
+                        update_list(page_data[lector_type].get("results", []))
+                else:
+                    # Legacy list format
+                    update_list(page_data)
                 
                 with open(page_file, "w") as f:
-                    json.dump(findings, f, indent=2)
+                    json.dump(page_data, f, indent=2)
             
             self.send_response(200)
             self.send_header("Content-type", "application/json")
@@ -204,7 +234,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 def run_server(pdf_path):
     global PDF_PATH, DATA_DIR
     PDF_PATH = pdf_path
-    DATA_DIR = f"{os.path.basename(pdf_path)}_data"
+    DATA_DIR = f"{pdf_path}_data"
 
     socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer(("", PORT), Handler) as httpd:
