@@ -53,6 +53,10 @@ def get_text_boxes(page):
         
     # Sort boxes to assign sequential IDs (top to bottom, left to right)
     boxes.sort(key=lambda b: (b["bbox"][1], b["bbox"][0]))
+
+    for box in boxes:
+        box["text"] = page.get_text("text", clip=fitz.Rect(box["bbox"])).strip()
+
     return boxes
 
 def draw_text_boxes(page, boxes):

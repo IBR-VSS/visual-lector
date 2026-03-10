@@ -10,13 +10,14 @@
     <style>
         body, html { height: 100%; margin: 0; overflow: hidden; }
         #viewer-container { height: 100vh; overflow: auto; background: #525659; position: relative; }
-        .sidebar { height: 100vh; overflow-y: auto; border-left: 1px solid #ddd; background: #f8f9fa; user-select: none; }
+        .sidebar { height: 100vh; border-left: 1px solid #ddd; background: #f8f9fa; user-select: none; display: flex; flex-direction: column; }
+        #findings-list { overflow-y: auto; flex-grow: 1; }
         .finding-item { cursor: pointer; border-bottom: 1px solid #ddd; padding: 10px; transition: all 0.2s; }
         .finding-item:hover { background: #e9ecef; }
-        .finding-item.done { background: #d4edda; }
+        .finding-item.done { border-left: 5px solid #28a745 !important; }
      .finding-item.active {
          font-size: 1.15rem;
-            background: #fff3cd; 
+            background: #fff3cd !important; 
             border-left: 5px solid #ffc107;
             box-shadow: inset 0 0 10px rgba(0,0,0,0.05);
         }
@@ -196,6 +197,7 @@
         let findings = [];
         let activeFilters = new Set();
         let showPedantic = false;
+        let hideDone = false;
         let currentFilteredFindings = [];
         let currentFindingIndex = 0;
         let lastRenderedPageNum = null;
@@ -270,20 +272,41 @@
                 renderFindings();
             };
             container.appendChild(pedanticBtn);
+
+            // Add Hide Done Toggle
+            const hideDoneBtn = document.createElement('button');
+            hideDoneBtn.className = `btn btn-xs py-0 px-2 ${hideDone ? 'btn-success' : 'btn-outline-success'} text-dark`;
+            hideDoneBtn.style.fontSize = '0.75rem';
+            hideDoneBtn.textContent = 'HIDE DONE';
+            hideDoneBtn.onclick = () => {
+                hideDone = !hideDone;
+                renderFilters();
+                renderFindings();
+            };
+            container.appendChild(hideDoneBtn);
         }
 
         function renderFindings() {
             const list = document.getElementById('findings-list');
             list.innerHTML = '';
             
+            const activeFinding = currentFilteredFindings[currentFindingIndex];
+
             currentFilteredFindings = findings.filter(f => {
                 const typeMatch = activeFilters.has(f.type || 'unknown');
                 const pedanticMatch = showPedantic || !f.is_pedantic;
-                return typeMatch && pedanticMatch;
+                const doneMatch = !hideDone || !f.done || (activeFinding && f === activeFinding);
+                return typeMatch && pedanticMatch && doneMatch;
             });
             
             // Sort findings by page and then by box_id
             currentFilteredFindings.sort((a, b) => a.page - b.page || (a.box_id || 0) - (b.box_id || 0));
+            
+            // Re-find active index after sorting
+            if (activeFinding) {
+                const newIdx = currentFilteredFindings.indexOf(activeFinding);
+                if (newIdx !== -1) currentFindingIndex = newIdx;
+            }
 
             const groups = {};
             currentFilteredFindings.forEach((finding, index) => {
@@ -369,7 +392,6 @@
             });
             
             // Ensure current active is visible
-            const activeFinding = currentFilteredFindings[currentFindingIndex];
             if (activeFinding) {
                 expandPage(activeFinding.page);
                 const item = document.getElementById(`finding-${currentFindingIndex}`);
@@ -767,19 +789,24 @@
         }
 
         function goToFinding(finding, index) {
+            const previouslyActive = currentFilteredFindings[currentFindingIndex];
             currentFindingIndex = index;
-            // Remove active class from all
-            document.querySelectorAll('.finding-item').forEach(el => el.classList.remove('active'));
             
-            expandPage(finding.page);
-
-            // Add to current
-            const item = document.getElementById(`finding-${index}`);
-            if (item) {
-                item.classList.add('active');
-                item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            if (hideDone && previouslyActive && previouslyActive.done && previouslyActive !== finding) {
+                renderFindings();
+            } else {
+                // Remove active class from all
+                document.querySelectorAll('.finding-item').forEach(el => el.classList.remove('active'));
+                
+                // Add to current
+                const item = document.getElementById(`finding-${currentFindingIndex}`);
+                if (item) {
+                    item.classList.add('active');
+                    item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
             }
             
+            expandPage(finding.page);
             renderPage(finding.page, finding);
         }
 

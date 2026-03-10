@@ -164,7 +164,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
             if open_file and open_line:
                 try:
-                    subprocess.run(["emacsclient", "-n", f"+{open_line}", open_file])
+                    #subprocess.run(["emacsclient", "-n", f"+{open_line}", open_file])
+                    pass
                 except FileNotFoundError:
                     print(f"Opening {open_file} at line {open_line}")
                     
@@ -185,7 +186,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if tex_file and tex_line:
                 try:
                     # Prefer Emacs
-                    subprocess.run(["emacsclient", "-n", f"+{tex_line}", tex_file])
+                    # subprocess.run(["emacsclient", "-n", f"+{tex_line}", tex_file])
+                    pass
                 except FileNotFoundError:
                     # Fallback to general open
                     print(f"Opening {tex_file} at line {tex_line}")

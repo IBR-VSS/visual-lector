@@ -258,8 +258,10 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
             page_with_boxes, boxes = textbox.get_page_image_with_boxes(doc, page_idx, dpi=dpi)
             page_boxes_map[current_page_num] = boxes
             base64_image = encode_image(page_with_boxes)
+            
+            boxes_text = "\n".join([f"Box {i+1}: {box['text']}" for i, box in enumerate(boxes)])
             user_content += [
-                {"type": "text", "text": f"This is page {current_page_num}."},
+                {"type": "text", "text": f"This is page {current_page_num}.\nExtracted Text Boxes:\n{boxes_text}"},
                 {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}",
                                                     "detail": "high"
                                                     }}
@@ -315,7 +317,8 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, max_tokens, lectors, wa
     for f in processor.findings:
         findings_by_page[f['page']].append(f)
 
-    for p_num, p_findings in findings_by_page.items():
+    for p_num in pages_to_process:
+        p_findings = findings_by_page.get(p_num, [])
         page_file = os.path.join(data_dir, f"page_{p_num}.json")
         with open(page_file, "w+") as f:
             json.dump(p_findings, f, indent=2)
@@ -332,10 +335,11 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=None, help="Max completion tokens")
     parser.add_argument("--technical", action="store_true", help="Run technical lector")
     parser.add_argument("--logical", action="store_true", help="Run logical lector")
+    parser.add_argument("--bib", action="store_true", help="Run bib lector")
     parser.add_argument("--watchmen", action="store_true", help="Run watchmen review")
 
     args = parser.parse_args()
-    lectors = [l for l in ["technical", "logical"] if getattr(args, l)] or ["technical"]
+    lectors = [l for l in ["technical", "logical", "bib"] if getattr(args, l)] or ["technical"]
     analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, args.max_tokens, lectors, watchmen_enabled=args.watchmen)
 
 if __name__ == "__main__":
