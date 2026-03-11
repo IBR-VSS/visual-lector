@@ -75,6 +75,83 @@ def resolve_synctex(pdf_path, page, x_pt, y_pt):
                 return tex_file, tex_line
     return None, None
 
+def update_finding_in_data(page_data, issue, box_id, lector_type, done):
+    if not isinstance(page_data, dict):
+        # Legacy list format
+        updated = False
+        for f in page_data:
+            if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
+                f["done"] = done
+                updated = True
+        return updated
+
+    # Check if it's wrapped by ArtifactStore
+    actual_data = page_data.get("data") if ("data" in page_data and "fingerprint" in page_data) else page_data
+
+    # Update specific lector results
+    updated = False
+    if lector_type in actual_data:
+        lector_obj = actual_data[lector_type]
+        if isinstance(lector_obj, dict):
+            # Check both 'results' and 'findings'
+            for key in ["results", "findings"]:
+                findings_list = lector_obj.get(key, [])
+                for f in findings_list:
+                    if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
+                        f["done"] = done
+                        updated = True
+                if updated: break
+    
+    return updated
+
+def assemble_findings(data_dir):
+    all_findings = []
+    if os.path.exists(data_dir):
+        # Sort filenames to ensure stable order in tests
+        for filename in sorted(os.listdir(data_dir)):
+            if filename.endswith(".json") and filename.startswith("page_"):
+                with open(os.path.join(data_dir, filename), "r") as f:
+                    try:
+                        page_data = json.load(f)
+                    except json.JSONDecodeError:
+                        continue
+                        
+                    if isinstance(page_data, dict):
+                        # ArtifactStore might wrap it in {"data": ..., "fingerprint": ...}
+                        # But our legacy compatibility layer in cli.py writes the raw data.
+                        if "data" in page_data and "fingerprint" in page_data:
+                            page_data = page_data["data"]
+
+                        extract = page_data.get("extract", {})
+                        boxes = extract.get("boxes", [])
+                        # box_id is numerical index again
+                        boxes_map = {b["box_id"]: b for b in boxes if "box_id" in b}
+                        
+                        # We check both 'results' and 'findings' for compatibility
+                        for lector_type in ["technical", "logical", "bib"]:
+                            lector_obj = page_data.get(lector_type, {})
+                            if not isinstance(lector_obj, dict):
+                                continue
+                                
+                            lector_findings = lector_obj.get("results")
+                            if lector_findings is None:
+                                lector_findings = lector_obj.get("findings", [])
+                                
+                            for finding in lector_findings:
+                                # Enrich finding with box data on the fly
+                                box_id = finding.get("box_id")
+                                if box_id in boxes_map:
+                                    box = boxes_map[box_id]
+                                    finding.update({
+                                        "bbox": box.get("bbox"),
+                                        "sync_point": box.get("sync_point")
+                                    })
+                                all_findings.append(finding)
+                    else:
+                        # Legacy support
+                        all_findings.extend(page_data)
+    return all_findings
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed_path = urllib.parse.urlparse(self.path)
@@ -95,32 +172,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-type", "application/json")
             self.end_headers()
-            all_findings = []
-            if os.path.exists(DATA_DIR):
-                for filename in os.listdir(DATA_DIR):
-                    if filename.endswith(".json") and filename.startswith("page_"):
-                        with open(os.path.join(DATA_DIR, filename), "r") as f:
-                            page_data = json.load(f)
-                            if isinstance(page_data, dict):
-                                boxes = page_data.get("extract", {}).get("boxes", [])
-                                # box_id is numerical index again
-                                boxes_map = {b["box_id"]: b for b in boxes if "box_id" in b}
-                                
-                                for lector_type in ["technical", "logical", "bib"]:
-                                    lector_findings = page_data.get(lector_type, {}).get("results", [])
-                                    for finding in lector_findings:
-                                        # Enrich finding with box data on the fly
-                                        box_id = finding.get("box_id")
-                                        if box_id in boxes_map:
-                                            box = boxes_map[box_id]
-                                            finding.update({
-                                                "bbox": box.get("bbox"),
-                                                "sync_point": box.get("sync_point")
-                                            })
-                                        all_findings.append(finding)
-                            else:
-                                # Legacy support
-                                all_findings.extend(page_data)
+            all_findings = assemble_findings(DATA_DIR)
             self.wfile.write(json.dumps(all_findings).encode())
             return
 
@@ -158,23 +210,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with open(page_file, "r") as f:
                     page_data = json.load(f)
                 
-                def update_list(findings):
-                    for f in findings:
-                        if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
-                            f["done"] = done
-                            return True
-                    return False
-
-                if isinstance(page_data, dict):
-                    # Update specific lector results
-                    if lector_type in page_data:
-                        update_list(page_data[lector_type].get("results", []))
-                else:
-                    # Legacy list format
-                    update_list(page_data)
-                
-                with open(page_file, "w") as f:
-                    json.dump(page_data, f, indent=2)
+                if update_finding_in_data(page_data, issue, box_id, lector_type, done):
+                    with open(page_file, "w") as f:
+                        json.dump(page_data, f, indent=2)
             
             self.send_response(200)
             self.send_header("Content-type", "application/json")

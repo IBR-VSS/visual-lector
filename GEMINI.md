@@ -1,0 +1,2 @@
+- Write an extensive changelog to document what you have done and what design decisions you have made
+- Run the unit tests from time to time
