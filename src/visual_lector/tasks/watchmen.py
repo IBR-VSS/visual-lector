@@ -56,7 +56,7 @@ def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_token
         
         merged_findings = []
         for idx, f in enumerate(findings):
-            new_f = dict(f)
+            # new_f = dict(page=f['page'], box_id=f['box_id'], type=f['type'])
             new_f["is_pedantic"] = report_map.get(idx, False)
             merged_findings.append(new_f)
             

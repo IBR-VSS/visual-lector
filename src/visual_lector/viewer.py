@@ -107,9 +107,10 @@ def update_finding_in_data(page_data, issue, box_id, lector_type, done):
 def assemble_findings(data_dir):
     all_findings = []
     if os.path.exists(data_dir):
-        # Sort filenames to ensure stable order in tests
+        # Only match consolidated page_N.json files, not page_N_artifact.json
+        page_pattern = re.compile(r"^page_\d+\.json$")
         for filename in sorted(os.listdir(data_dir)):
-            if filename.endswith(".json") and filename.startswith("page_"):
+            if page_pattern.match(filename):
                 with open(os.path.join(data_dir, filename), "r") as f:
                     try:
                         page_data = json.load(f)

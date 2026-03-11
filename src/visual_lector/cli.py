@@ -83,7 +83,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
     data_dir = f"{pdf_path}_data"
     
     store = ArtifactStore(data_dir)
-    with Engine(store, max_workers=chunk_size) as engine:
+    with Engine(store, max_workers=10) as engine:
         if "-" in page_range:
             start, end = map(int, page_range.split("-"))
         else:
