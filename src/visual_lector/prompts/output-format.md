@@ -15,7 +15,7 @@ Box im Rand der Seite gelistet ist.
     {
       "page": <integer>,
       "box_id": <integer>,
-      "issue": "<string: präzise Fehlerbeschreibung auf Deutsch>",
+      "issue": "<string: Report für die Box>",
       "anchor": "<string: 1-2 Wörter aus dem Originaltext zur Lokalisation (z.B. der Anfang des fehlerhaften Satzes)>"
     }
   ]

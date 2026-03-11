@@ -66,6 +66,21 @@ class TestViewer(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["issue"], "Logical error")
 
+    def test_assemble_findings_custom_lector(self):
+        page_data = {
+            "extract": {"boxes": []},
+            "my_custom_lector": {
+                "findings": [{"issue": "Custom issue", "box_id": 99, "page": 1, "type": "my_custom_lector"}]
+            }
+        }
+        with open(os.path.join(self.temp_dir, "page_1.json"), "w") as f:
+            json.dump(page_data, f)
+            
+        findings = assemble_findings(self.temp_dir)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["issue"], "Custom issue")
+        self.assertEqual(findings[0]["type"], "my_custom_lector")
+
     def test_update_finding_new_format(self):
         page_data = {
             "technical": {

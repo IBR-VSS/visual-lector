@@ -127,15 +127,17 @@ def assemble_findings(data_dir):
                         # box_id is numerical index again
                         boxes_map = {b["box_id"]: b for b in boxes if "box_id" in b}
                         
-                        # We check both 'results' and 'findings' for compatibility
-                        for lector_type in ["technical", "logical", "bib"]:
-                            lector_obj = page_data.get(lector_type, {})
-                            if not isinstance(lector_obj, dict):
+                        # Dynamically discover all lector results
+                        for key, lector_obj in page_data.items():
+                            if key == "extract" or not isinstance(lector_obj, dict):
                                 continue
                                 
                             lector_findings = lector_obj.get("results")
                             if lector_findings is None:
-                                lector_findings = lector_obj.get("findings", [])
+                                lector_findings = lector_obj.get("findings")
+                            
+                            if lector_findings is None:
+                                continue
                                 
                             for finding in lector_findings:
                                 # Enrich finding with box data on the fly

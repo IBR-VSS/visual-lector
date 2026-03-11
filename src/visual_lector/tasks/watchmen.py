@@ -27,7 +27,6 @@ def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_token
             
         user_content = [
             {"type": "text", "text": f"This is page {p_num}.\nExtracted Text Boxes:\n{boxes_text}"},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{extract_data['image_b64']}", "detail": "high"}},
             {"type": "text", "text": json.dumps(w_list)}
         ]
         

@@ -32,6 +32,8 @@ def get_client():
                 class Chat:
                     class Completions:
                         def create(self, **kwargs):
+                            import time
+                            time.sleep(1) # Simulate some work
                             class Msg:
                                 content = '{"findings": [{"issue": "Mock issue", "box_id": 1, "page": 1, "finding_id": 0, "is_pedantic": true}]}'
                             class Choice:
@@ -60,7 +62,7 @@ def calculate_cost(model, input_tokens, output_tokens):
         return (input_tokens / 1_000_000 * input_cost) + (output_tokens / 1_000_000 * output_cost)
     return 0.0
 
-def load_prompts():
+def load_prompts(custom_lector_paths=None):
     prompts_content = {}
     prompt_dir = os.path.join(os.path.dirname(__file__), "prompts")
     for fn in os.listdir(prompt_dir):
@@ -68,137 +70,145 @@ def load_prompts():
             continue
         with open(os.path.join(prompt_dir, fn)) as fd:
             prompts_content[fn[:-len(".md")]] = fd.read()
+    
+    if custom_lector_paths:
+        for path in custom_lector_paths:
+            name = os.path.splitext(os.path.basename(path))[0]
+            with open(path, "r") as fd:
+                prompts_content[name] = fd.read()
     return prompts_content
 
-def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabled=False, force=False, max_tokens=4000):
+def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabled=False, force=False, max_tokens=4000, custom_lector_paths=None):
     pdf_name = os.path.basename(pdf_path)
     data_dir = f"{pdf_path}_data"
     
     store = ArtifactStore(data_dir)
-    engine = Engine(store)
+    with Engine(store, max_workers=chunk_size) as engine:
+        if "-" in page_range:
+            start, end = map(int, page_range.split("-"))
+        else:
+            start = end = int(page_range)
 
-    if "-" in page_range:
-        start, end = map(int, page_range.split("-"))
-    else:
-        start = end = int(page_range)
-
-    doc = fitz.open(pdf_path)
-    pdf_mtime = os.path.getmtime(pdf_path)
-    
-    prompts = load_prompts()
-    pages_to_process_indices = list(range(start - 1, end))
-
-    # Helper function to dynamically define consolidation tasks per page
-    def make_consolidation_task(p_num):
-        def consolidate(**kwargs):
-            out = {}
-            for k, v in kwargs.items():
-                if k.startswith("synctex_"):
-                    lector_type = v.get("lector_type", k.split("_", 1)[1])
-                    out[lector_type] = v
-                    if watchmen_enabled:
-                        out[f"watchmen_{lector_type}"] = {"results": [f for f in v["findings"] if "is_pedantic" in f]}
-                elif k == "extract":
-                    # Filter out base64 image from stored final output to save space
-                    ext_copy = dict(v)
-                    ext_copy.pop("image_b64", None)
-                    out["extract"] = ext_copy
-            return out
-        return consolidate
-
-    all_page_targets = []
-    total_usage = {"prompt_tokens": 0, "completion_tokens": 0}
-    total_findings_count = 0
-
-    for p_idx in pages_to_process_indices:
-        p_num = p_idx + 1
+        doc = fitz.open(pdf_path)
+        pdf_mtime = os.path.getmtime(pdf_path)
         
-        meta_name = f"page_{p_num}/metadata"
-        meta_data = {
-            "pdf_path": os.path.abspath(pdf_path),
-            "page_idx": p_idx,
-            "page_num": p_num,
-            "dpi": dpi,
-            "pdf_mtime": pdf_mtime
-        }
-        # Push static metadata
-        store.save(meta_name, meta_data, get_content_hash(meta_data))
-        
-        extract_name = f"page_{p_num}/extract"
-        engine.register(Task(extract_name, extract_page, {"metadata": meta_name}))
-        
-        consolidation_deps = {"extract": extract_name}
-        
-        for lector in lectors:
-            prompt_name = f"prompt/{lector}"
-            prompt_data = {
-                "system_prompt": prompts.get(lector, ""),
-                "output_format_prompt": prompts.get("output-format", "")
+        prompts = load_prompts(custom_lector_paths)
+        pages_to_process_indices = list(range(start - 1, end))
+
+        # Helper function to dynamically define consolidation tasks per page
+        def make_consolidation_task(p_num):
+            def consolidate(**kwargs):
+                out = {}
+                for k, v in kwargs.items():
+                    if k.startswith("synctex_"):
+                        lector_type = v.get("lector_type", k.split("_", 1)[1])
+                        out[lector_type] = v
+                        if watchmen_enabled:
+                            out[f"watchmen_{lector_type}"] = {"results": [f for f in v["findings"] if "is_pedantic" in f]}
+                    elif k == "extract":
+                        # Filter out base64 image from stored final output to save space
+                        ext_copy = dict(v)
+                        ext_copy.pop("image_b64", None)
+                        out["extract"] = ext_copy
+                return out
+            return consolidate
+
+        all_page_targets = []
+        total_usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        total_findings_count = 0
+
+        for p_idx in pages_to_process_indices:
+            p_num = p_idx + 1
+            
+            meta_name = f"page_{p_num}/metadata"
+            meta_data = {
+                "pdf_path": os.path.abspath(pdf_path),
+                "page_idx": p_idx,
+                "page_num": p_num,
+                "dpi": dpi,
+                "pdf_mtime": pdf_mtime
             }
-            store.save(prompt_name, prompt_data, get_content_hash(prompt_data))
+            # Push static metadata
+            store.save(meta_name, meta_data, get_content_hash(meta_data))
             
-            lector_name = f"page_{p_num}/lector_{lector}"
-            engine.register(Task(lector_name, get_lector_compute_func(lector, get_client, max_tokens=max_tokens), {
-                "extract_data": extract_name,
-                "prompt_data": prompt_name
-            }))
+            extract_name = f"page_{p_num}/extract"
+            engine.register(Task(extract_name, extract_page, {"metadata": meta_name}))
             
-            target_name = lector_name
+            consolidation_deps = {"extract": extract_name}
             
-            if watchmen_enabled:
-                w_prompt_name = "prompt/watchmen"
-                w_prompt_data = {"system_prompt": prompts.get("watchmen", "")}
-                store.save(w_prompt_name, w_prompt_data, get_content_hash(w_prompt_data))
+            for lector in lectors:
+                prompt_name = f"prompt/{lector}"
+                prompt_data = {
+                    "system_prompt": prompts.get(lector, ""),
+                    "output_format_prompt": prompts.get("output-format", "")
+                }
+                store.save(prompt_name, prompt_data, get_content_hash(prompt_data))
                 
-                w_name = f"page_{p_num}/watchmen_{lector}"
-                engine.register(Task(w_name, get_watchmen_compute_func(get_client, max_tokens=max_tokens), {
-                    "lector_data": target_name,
+                lector_name = f"page_{p_num}/lector_{lector}"
+                engine.register(Task(lector_name, get_lector_compute_func(lector, get_client, max_tokens=max_tokens), {
                     "extract_data": extract_name,
-                    "watchmen_prompt_data": w_prompt_name
+                    "prompt_data": prompt_name
                 }))
-                target_name = w_name
                 
-            synctex_name = f"page_{p_num}/synctex_{lector}"
-            engine.register(Task(synctex_name, synctex_task, {
-                "lector_data": target_name,
-                "extract_data": extract_name
-            }))
-            
-            consolidation_deps[f"synctex_{lector}"] = synctex_name
-            
-        final_page_target = f"page_{p_num}"
-        engine.register(Task(final_page_target, make_consolidation_task(p_num), consolidation_deps))
-        all_page_targets.append(final_page_target)
-
-    for target in all_page_targets:
-        logging.info(f"Building {target}...")
-        res = engine.build(target, force=force)
-        
-        # Accumulate usage and findings from the underlying artifacts
-        p_num = target.split("_")[1]
-        for lector in lectors:
-            # We check both lector and watchmen for tokens and findings
-            for suffix in [f"lector_{lector}", f"watchmen_{lector}"]:
-                art_name = f"page_{p_num}/{suffix}"
-                art_wrapper = store.load(art_name)
-                if art_wrapper and "data" in art_wrapper:
-                    data = art_wrapper["data"]
-                    if "usage" in data:
-                        total_usage["prompt_tokens"] += data["usage"]["prompt_tokens"]
-                        total_usage["completion_tokens"] += data["usage"]["completion_tokens"]
+                target_name = lector_name
+                
+                if watchmen_enabled:
+                    w_prompt_name = "prompt/watchmen"
+                    w_prompt_data = {"system_prompt": prompts.get("watchmen", "")}
+                    store.save(w_prompt_name, w_prompt_data, get_content_hash(w_prompt_data))
                     
-                    # Count findings: 
-                    # If watchmen is enabled, we count results from the watchmen task.
-                    # Otherwise, we count from the lector task.
-                    if watchmen_enabled and suffix.startswith("watchmen_"):
-                        total_findings_count += len(data.get("findings", []))
-                    elif not watchmen_enabled and suffix.startswith("lector_"):
-                        total_findings_count += len(data.get("findings", []))
+                    w_name = f"page_{p_num}/watchmen_{lector}"
+                    engine.register(Task(w_name, get_watchmen_compute_func(get_client, max_tokens=max_tokens), {
+                        "lector_data": target_name,
+                        "extract_data": extract_name,
+                        "watchmen_prompt_data": w_prompt_name
+                    }))
+                    target_name = w_name
+                    
+                synctex_name = f"page_{p_num}/synctex_{lector}"
+                engine.register(Task(synctex_name, synctex_task, {
+                    "lector_data": target_name,
+                    "extract_data": extract_name
+                }))
+                
+                consolidation_deps[f"synctex_{lector}"] = synctex_name
+                
+            final_page_target = f"page_{p_num}"
+            engine.register(Task(final_page_target, make_consolidation_task(p_num), consolidation_deps))
+            all_page_targets.append(final_page_target)
 
-        # Compatibility: Ensure the legacy format viewer path `page_X.json` is maintained.
-        legacy_path = os.path.join(data_dir, f"{target}.json")
-        with open(legacy_path, "w") as f:
-            json.dump(res, f, indent=2)
+        if all_page_targets:
+            logging.info(f"Building {len(all_page_targets)} pages in parallel...")
+            engine.build_all(all_page_targets, force=force)
+
+        for target in all_page_targets:
+            res = engine.build(target)
+            
+            # Accumulate usage and findings from the underlying artifacts
+            p_num = target.split("_")[1]
+            for lector in lectors:
+                # We check both lector and watchmen for tokens and findings
+                for suffix in [f"lector_{lector}", f"watchmen_{lector}"]:
+                    art_name = f"page_{p_num}/{suffix}"
+                    art_wrapper = store.load(art_name)
+                    if art_wrapper and "data" in art_wrapper:
+                        data = art_wrapper["data"]
+                        if "usage" in data:
+                            total_usage["prompt_tokens"] += data["usage"]["prompt_tokens"]
+                            total_usage["completion_tokens"] += data["usage"]["completion_tokens"]
+                        
+                        # Count findings: 
+                        # If watchmen is enabled, we count results from the watchmen task.
+                        # Otherwise, we count from the lector task.
+                        if watchmen_enabled and suffix.startswith("watchmen_"):
+                            total_findings_count += len(data.get("findings", []))
+                        elif not watchmen_enabled and suffix.startswith("lector_"):
+                            total_findings_count += len(data.get("findings", []))
+
+            # Compatibility: Ensure the legacy format viewer path `page_X.json` is maintained.
+            legacy_path = os.path.join(data_dir, f"{target}.json")
+            with open(legacy_path, "w") as f:
+                json.dump(res, f, indent=2)
 
     cost = calculate_cost("gpt-5-mini", total_usage["prompt_tokens"], total_usage["completion_tokens"])
     print(f"\n--- Summary ---")
@@ -217,6 +227,7 @@ def main():
     parser.add_argument("--technical", action="store_true", help="Run technical lector")
     parser.add_argument("--logical", action="store_true", help="Run logical lector")
     parser.add_argument("--bib", action="store_true", help="Run bib lector")
+    parser.add_argument("--lector", action="append", help="Path to a custom lector prompt file")
     parser.add_argument("--watchmen", action="store_true", help="Run watchmen review")
     parser.add_argument("--force", action="store_true", help="Force re-analysis of pages")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose/debug logging")
@@ -225,9 +236,15 @@ def main():
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format='%(message)s')
     
     lectors = [l for l in ["technical", "logical", "bib"] if getattr(args, l)]
+    if args.lector:
+        for path in args.lector:
+            name = os.path.splitext(os.path.basename(path))[0]
+            if name not in lectors:
+                lectors.append(name)
+
     analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, lectors, 
                   watchmen_enabled=args.watchmen, force=args.force, 
-                  max_tokens=args.max_tokens)
+                  max_tokens=args.max_tokens, custom_lector_paths=args.lector)
 
 if __name__ == "__main__":
     main()

@@ -74,5 +74,46 @@ class TestEngine(unittest.TestCase):
         # It should rebuild because code hash changed
         self.assertEqual(self.call_count, 2)
 
+    def test_engine_parallel_no_deadlock(self):
+        # We use a very small thread pool (1 worker)
+        # and a task that has a dependency.
+        # If the root task consumes the only thread and then waits for the dependency
+        # to be scheduled on the pool, it would deadlock.
+        # Our current implementation resolves dependencies in the same thread, so it should pass.
+        with Engine(self.store, max_workers=1) as engine:
+            self.store.save("leaf", {"v": 10}, "leaf_h")
+            
+            def mid_func(leaf):
+                return {"v": leaf["v"] + 1}
+            engine.register(Task("mid", mid_func, {"leaf": "leaf"}))
+            
+            def root_func(mid):
+                return {"v": mid["v"] + 1}
+            engine.register(Task("root", root_func, {"mid": "mid"}))
+            
+            # This should complete without hanging
+            result = engine.build("root")
+            self.assertEqual(result["v"], 12)
+
+    def test_engine_build_all_parallelism(self):
+        import time
+        # Verify that build_all actually runs things in parallel
+        with Engine(self.store, max_workers=5) as engine:
+            def slow_task():
+                time.sleep(0.2)
+                return {"done": True}
+            
+            names = [f"task_{i}" for i in range(5)]
+            for name in names:
+                engine.register(Task(name, slow_task))
+            
+            start = time.time()
+            engine.build_all(names)
+            duration = time.time() - start
+            
+            # If sequential, it would take > 1.0s. 
+            # If parallel, it should take ~0.2s (+ overhead).
+            self.assertLess(duration, 0.5)
+
 if __name__ == "__main__":
     unittest.main()
