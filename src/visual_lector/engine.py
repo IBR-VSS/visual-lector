@@ -53,6 +53,15 @@ class ArtifactStore:
                     return None
         return None
 
+    def load_all(self, prefix):
+        """Loads all artifacts that have a certain prefix"""
+        ret = {}
+        for fn in os.listdir(self.base_dir):
+            if fn.startswith(prefix) and fn.endswith(".json"):
+                artifact = fn[:-len(".json")]
+                ret[fn[len(prefix):-len(".json")]] = self.load(fn[:-len(".json")])
+        return ret
+
     def save(self, artifact_name, data, fingerprint):
         path = self._get_path(artifact_name)
         wrapper = {
@@ -300,8 +309,8 @@ class Engine:
                 ready_queue.append(dependent.name)
 
     def _run_task(self, node, input_kwargs):
-        logging.info(f"STARTING:   {node.name}")
-        result = node.task.compute_func(**input_kwargs)
+        logging.info(f"STARTING:   {node.name} {node.task.compute_func}")
+        result = node.task.compute_func(node, **input_kwargs)
         self.store.save(node.name, result, node.fingerprint)
-        logging.info(f"COMPLETED:  {node.name}")
+        logging.info(f"COMPLETED:  {node.name}, {node.fingerprint}")
         return result

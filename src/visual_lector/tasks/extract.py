@@ -2,7 +2,7 @@ import fitz
 from visual_lector import textbox
 from visual_lector.utils import encode_image
 
-def extract_page(metadata):
+def extract_page(node, metadata):
     """
     Extracts text boxes and the page image.
     metadata must contain:

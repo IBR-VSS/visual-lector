@@ -344,6 +344,7 @@
                 content.className = 'page-content';
                 
                 group.forEach(({ finding, index }) => {
+                    console.log(finding);
                     const item = document.createElement('div');
                     item.className = `finding-item ${finding.done ? 'done' : ''} ${finding.is_pedantic ? 'border-start border-danger border-4' : ''}`;
                     item.id = `finding-${index}`;

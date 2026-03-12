@@ -97,19 +97,33 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
 
         # Helper function to dynamically define consolidation tasks per page
         def make_consolidation_task(p_num):
-            def consolidate(**kwargs):
-                out = {}
-                for k, v in kwargs.items():
-                    if k.startswith("synctex_"):
-                        lector_type = v.get("lector_type", k.split("_", 1)[1])
-                        out[lector_type] = v
-                        if watchmen_enabled:
-                            out[f"watchmen_{lector_type}"] = {"results": [f for f in v["findings"] if "is_pedantic" in f]}
-                    elif k == "extract":
-                        # Filter out base64 image from stored final output to save space
-                        ext_copy = dict(v)
-                        ext_copy.pop("image_b64", None)
-                        out["extract"] = ext_copy
+            def consolidate(node, **kwargs):
+                artifacts = store.load_all(f"page_{p_num}_")
+                node.fingerprint = get_content_hash(artifacts)
+                out = {'findings': [] }
+                finding_map = {}
+                for target, result in artifacts.items():
+                    data = result['data']
+                    if target == "extract":
+                        out['boxes'] = data['boxes']
+                        out['pdf_path'] = data['pdf_path']
+                        out['page_num'] = data['page_num']
+                    if target.startswith("lector_"):
+                        lector = target[len("lector_"):]
+                        for idx, f in enumerate(data['findings']):
+                            f = dict(f)
+                            f['finding_id'] = f"{lector}.{idx}"
+                            out['findings'].append(f)
+                            finding_map[f['finding_id']] = f
+                # Join in watchmen results
+                for target, result in artifacts.items():
+                    data = result['data']
+                    if target.startswith("watchmen_"):
+                        lector = target[len("watchmen_"):]
+                        for idx, f in enumerate(data['findings']):
+                            finding_id = f"{lector}.{idx}"
+                            finding_map[finding_id]['is_pedantic'] = f['is_pedantic']
+
                 return out
             return consolidate
 
@@ -149,9 +163,9 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                     "extract_data": extract_name,
                     "prompt_data": prompt_name
                 }))
-                
+
                 target_name = lector_name
-                
+
                 if watchmen_enabled:
                     w_prompt_name = "prompt/watchmen"
                     w_prompt_data = {"system_prompt": prompts.get("watchmen", "")}
@@ -204,11 +218,6 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                             total_findings_count += len(data.get("findings", []))
                         elif not watchmen_enabled and suffix.startswith("lector_"):
                             total_findings_count += len(data.get("findings", []))
-
-            # Compatibility: Ensure the legacy format viewer path `page_X.json` is maintained.
-            legacy_path = os.path.join(data_dir, f"{target}.json")
-            with open(legacy_path, "w") as f:
-                json.dump(res, f, indent=2)
 
     cost = calculate_cost("gpt-5-mini", total_usage["prompt_tokens"], total_usage["completion_tokens"])
     print(f"\n--- Summary ---")

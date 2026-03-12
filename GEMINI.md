@@ -1,2 +1,3 @@
 - Write an extensive changelog to document what you have done and what design decisions you have made
 - Run the unit tests from time to time
+- When I state that I want a certain behavior, you should also add a test that ensures and documents my intent

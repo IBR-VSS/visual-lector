@@ -1,22 +1,22 @@
 import json
 
 def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_tokens=4000):
-    def watchmen_task(lector_data, extract_data, watchmen_prompt_data):
+    def watchmen_task(node, lector_data, extract_data, watchmen_prompt_data):
         """
         lector_data: output from get_lector_compute_func
         extract_data: output from extract_page
         watchmen_prompt_data: {"system_prompt": "..."}
         """
-        findings = lector_data.get("findings", [])
+        findings = lector_data["findings"]
         if not findings:
             return {"findings": []}
-            
+
         system_prompt = watchmen_prompt_data["system_prompt"]
         p_num = extract_data["page_num"]
-        
+
         boxes = extract_data["boxes"]
         boxes_text = "\n\n".join([f"Box {box['box_id']}: {box['text']}" for box in boxes])
-        
+
         w_list = []
         for idx, f in enumerate(findings):
             w_list.append({
@@ -24,12 +24,12 @@ def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_token
                 "finding_id": idx,
                 "issue": f.get("issue")
             })
-            
+
         user_content = [
             {"type": "text", "text": f"This is page {p_num}.\nExtracted Text Boxes:\n{boxes_text}"},
             {"type": "text", "text": json.dumps(w_list)}
         ]
-        
+
         client = client_factory()
         response = client.chat.completions.create(
             model=model_name,
@@ -41,25 +41,25 @@ def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_token
                 {"role": "user", "content": user_content}
             ]
         )
-        
+
         content = response.choices[0].message.content
         usage = response.usage
-        
+
         try:
             data = json.loads(content)
         except json.JSONDecodeError:
             data = {"findings": []}
-            
+
         # Merge pedantic flags back
         watchmen_reports = data.get("findings", [])
         report_map = {rep.get("finding_id"): rep.get("is_pedantic", False) for rep in watchmen_reports if "finding_id" in rep}
-        
+
         merged_findings = []
-        for idx, f in enumerate(findings):
-            # new_f = dict(page=f['page'], box_id=f['box_id'], type=f['type'])
-            new_f["is_pedantic"] = report_map.get(idx, False)
+        for finding_id, f in enumerate(findings):
+            new_f = dict(page=f['page'], box_id=f['box_id'], type=f['type'])
+            new_f["is_pedantic"] = report_map.get(finding_id, False)
             merged_findings.append(new_f)
-            
+
         return {
             "findings": merged_findings,
             "lector_type": lector_data.get("lector_type"),
@@ -69,5 +69,5 @@ def get_watchmen_compute_func(client_factory, model_name="gpt-5-mini", max_token
                 "model": model_name
             }
         }
-        
+
     return watchmen_task

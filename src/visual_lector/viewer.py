@@ -116,43 +116,12 @@ def assemble_findings(data_dir):
                         page_data = json.load(f)
                     except json.JSONDecodeError:
                         continue
-                        
+
                     if isinstance(page_data, dict):
-                        # ArtifactStore might wrap it in {"data": ..., "fingerprint": ...}
-                        # But our legacy compatibility layer in cli.py writes the raw data.
                         if "data" in page_data and "fingerprint" in page_data:
                             page_data = page_data["data"]
-
-                        extract = page_data.get("extract", {})
-                        boxes = extract.get("boxes", [])
-                        # box_id is numerical index again
-                        boxes_map = {b["box_id"]: b for b in boxes if "box_id" in b}
-                        
-                        # Dynamically discover all lector results
-                        for key, lector_obj in page_data.items():
-                            if key == "extract" or not isinstance(lector_obj, dict):
-                                continue
-                                
-                            lector_findings = lector_obj.get("results")
-                            if lector_findings is None:
-                                lector_findings = lector_obj.get("findings")
-                            
-                            if lector_findings is None:
-                                continue
-                                
-                            for finding in lector_findings:
-                                # Enrich finding with box data on the fly
-                                box_id = finding.get("box_id")
-                                if box_id in boxes_map:
-                                    box = boxes_map[box_id]
-                                    finding.update({
-                                        "bbox": box.get("bbox"),
-                                        "sync_point": box.get("sync_point")
-                                    })
-                                all_findings.append(finding)
-                    else:
-                        # Legacy support
-                        all_findings.extend(page_data)
+                            all_findings.extend(page_data['findings'])
+    print(len(all_findings))
     return all_findings
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -213,9 +182,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with open(page_file, "r") as f:
                     page_data = json.load(f)
                 
-                if update_finding_in_data(page_data, issue, box_id, lector_type, done):
-                    with open(page_file, "w") as f:
-                        json.dump(page_data, f, indent=2)
+                # if update_finding_in_data(page_data, issue, box_id, lector_type, done):
+                #     with open(page_file, "w") as f:
+                #         json.dump(page_data, f, indent=2)
             
             self.send_response(200)
             self.send_header("Content-type", "application/json")

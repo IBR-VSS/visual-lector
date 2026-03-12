@@ -60,7 +60,7 @@ def resolve_synctex(pdf_path, page, x_pt, y_pt):
                 return tex_file, tex_line
     return None, None
 
-def synctex_task(lector_data, extract_data):
+def synctex_task(node, lector_data, extract_data):
     """
     lector_data: output from get_lector_compute_func or get_watchmen_compute_func
     extract_data: output from extract_page (contains boxes with coordinates and pdf_path)

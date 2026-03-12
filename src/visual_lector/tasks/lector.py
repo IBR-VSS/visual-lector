@@ -1,7 +1,7 @@
 import json
 
 def get_lector_compute_func(lector_type, client_factory, model_name="gpt-5-mini", max_tokens=4000):
-    def lector_task(extract_data, prompt_data):
+    def lector_task(node, extract_data, prompt_data):
         """
         extract_data: output from extract_page
         prompt_data: {"system_prompt": "...", "output_format_prompt": "..."}
