@@ -4,6 +4,8 @@ Visual Lector is an AI-powered tool to analyze and proofread PDF documents. It u
 
 ![Visual Lector Screenshot](screenshot.png)
 
+Almost all code in this repository was built using gemini-cli.
+
 ## Core Components
 
 1.  **Analyzer (`visual-lector`)**: A high-performance, graph-based execution engine that orchestrates PDF extraction, AI analysis, and SyncTeX mapping.
@@ -75,3 +77,7 @@ Run the comprehensive test suite:
 ```bash
 PYTHONPATH=src python3 -m unittest discover tests
 ```
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
