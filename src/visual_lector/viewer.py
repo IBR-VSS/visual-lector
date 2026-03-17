@@ -181,7 +181,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if os.path.exists(page_file):
                 with open(page_file, "r") as f:
                     page_data = json.load(f)
-                
+
+                # FIXME: The update_finding is broken
                 # if update_finding_in_data(page_data, issue, box_id, lector_type, done):
                 #     with open(page_file, "w") as f:
                 #         json.dump(page_data, f, indent=2)

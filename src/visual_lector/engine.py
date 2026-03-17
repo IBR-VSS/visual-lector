@@ -152,7 +152,7 @@ class Engine:
         self._determine_state(graph, force)
         
         # 4. Dump DOT
-        # self._dump_dot(graph, "dependency_graph.dot")
+        self._dump_dot(graph, "dependency_graph.dot")
         
         # 5. Execute
         self._execute_graph(graph)

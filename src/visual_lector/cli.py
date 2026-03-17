@@ -83,7 +83,7 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
     data_dir = f"{pdf_path}_data"
     
     store = ArtifactStore(data_dir)
-    with Engine(store, max_workers=10) as engine:
+    with Engine(store, max_workers=20) as engine:
         if "-" in page_range:
             start, end = map(int, page_range.split("-"))
         else:
@@ -102,20 +102,29 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                 node.fingerprint = get_content_hash(artifacts)
                 out = {'findings': [] }
                 finding_map = {}
+                box_map = {}
                 for target, result in artifacts.items():
                     data = result['data']
                     if target == "extract":
                         out['boxes'] = data['boxes']
+                        for box in data['boxes']:
+                            box_map[box['box_id']] = box
                         out['pdf_path'] = data['pdf_path']
                         out['page_num'] = data['page_num']
+                
+                for target, result in artifacts.items():
+                    data = result['data']
                     if target.startswith("lector_"):
                         lector = target[len("lector_"):]
                         for idx, f in enumerate(data['findings']):
                             f = dict(f)
                             f['finding_id'] = f"{lector}.{idx}"
                             out['findings'].append(f)
+                            box = box_map[f['box_id']]
+                            f['bbox'] = box['bbox']
+                            f['sync_point'] = box['sync_point']
                             finding_map[f['finding_id']] = f
-                # Join in watchmen results
+
                 for target, result in artifacts.items():
                     data = result['data']
                     if target.startswith("watchmen_"):
@@ -123,6 +132,14 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                         for idx, f in enumerate(data['findings']):
                             finding_id = f"{lector}.{idx}"
                             finding_map[finding_id]['is_pedantic'] = f['is_pedantic']
+                
+                    if target.startswith("synctex_"):
+                        lector = target[len("synctex_"):]
+                        for idx, f in enumerate(data['findings']):
+                            finding_id = f"{lector}.{idx}"
+                            finding_map[finding_id]['tex_file'] = f['tex_file']
+                            finding_map[finding_id]['tex_line'] = f['tex_line'
+]
 
                 return out
             return consolidate
@@ -164,27 +181,24 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                     "prompt_data": prompt_name
                 }))
 
-                target_name = lector_name
-
                 if watchmen_enabled:
                     w_prompt_name = "prompt/watchmen"
                     w_prompt_data = {"system_prompt": prompts.get("watchmen", "")}
                     store.save(w_prompt_name, w_prompt_data, get_content_hash(w_prompt_data))
-                    
-                    w_name = f"page_{p_num}/watchmen_{lector}"
+
+                    watchmen_name = f"page_{p_num}/watchmen_{lector}"
                     engine.register(Task(w_name, get_watchmen_compute_func(get_client, max_tokens=max_tokens), {
-                        "lector_data": target_name,
+                        "lector_data": lector_name,
                         "extract_data": extract_name,
                         "watchmen_prompt_data": w_prompt_name
                     }))
-                    target_name = w_name
-                    
+                    consolidation_deps[f'watchmen_{lector}'] = watchmen_name
+
                 synctex_name = f"page_{p_num}/synctex_{lector}"
                 engine.register(Task(synctex_name, synctex_task, {
-                    "lector_data": target_name,
+                    "lector_data": lector_name,
                     "extract_data": extract_name
                 }))
-                
                 consolidation_deps[f"synctex_{lector}"] = synctex_name
                 
             final_page_target = f"page_{p_num}"
@@ -235,7 +249,6 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=4000, help="Max completion tokens")
     parser.add_argument("--technical", action="store_true", help="Run technical lector")
     parser.add_argument("--logical", action="store_true", help="Run logical lector")
-    parser.add_argument("--bib", action="store_true", help="Run bib lector")
     parser.add_argument("--lector", action="append", help="Path to a custom lector prompt file")
     parser.add_argument("--watchmen", action="store_true", help="Run watchmen review")
     parser.add_argument("--force", action="store_true", help="Force re-analysis of pages")
@@ -244,7 +257,7 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format='%(message)s')
     
-    lectors = [l for l in ["technical", "logical", "bib"] if getattr(args, l)]
+    lectors = [l for l in ["technical", "logical"] if getattr(args, l)]
     if args.lector:
         for path in args.lector:
             name = os.path.splitext(os.path.basename(path))[0]

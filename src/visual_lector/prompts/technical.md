@@ -17,9 +17,6 @@ in den bereitgestellten Textboxen.
   Formatierungsdetails. Berichte nicht über Unvollständige Sätze am
   Beginn oder am Ende von Boxen.
   
-* **Extractos**: Im Text kann es Extractos geben, Dies sind Linguistische
-  Extractos mit vielen wilden Zeichen. Prüfe diese nicht.
-
 **Instruktionen zur Validierung:**
 
 1. **Null-Hypothese:** Gehe davon aus, dass der Text fehlerfrei ist.
