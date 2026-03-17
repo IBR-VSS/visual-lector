@@ -1,21 +1,25 @@
 # Visual Lector
 
-Visual Lector is an AI-powered tool to analyze and proofread PDF documents. It consists of two main parts:
-1. An analyzer (`visual-lector`) that uses AI to identify issues in a PDF document and saves them as JSON.
-2. An interactive web viewer (`visual-lector-viewer`) to visualize the findings directly on the PDF pages and mark them as resolved.
+Visual Lector is an AI-powered tool to analyze and proofread PDF documents. It uses advanced Vision-Language Models to "read" your PDF, identifying logical, technical, and typographic issues with pixel-perfect precision.
+
+![Visual Lector Screenshot](screenshot.png)
+
+## Core Components
+
+1.  **Analyzer (`visual-lector`)**: A high-performance, graph-based execution engine that orchestrates PDF extraction, AI analysis, and SyncTeX mapping.
+2.  **Interactive Viewer (`visual-lector-viewer`)**: A web-based interface to review findings directly on the PDF, with deep integration into LaTeX workflows.
 
 ## Features
 
-- **AI Analysis:** Uses large language models (via OpenAI API) to find logical and technical errors in PDFs.
-- **SyncTeX Integration:** Maps findings back to your LaTeX source files automatically.
-- **Interactive Review:** Review findings in your browser.
-- **Watchmen Review:** An additional AI review step to filter out pedantic or incorrect findings.
+-   **Vision-AI Analysis**: Leverages GPT-4o/GPT-5 models to "see" layout issues that text-only tools miss.
+-   **Graph-Based Engine**: Uses a Directed Acyclic Graph (DAG) for task orchestration, ensuring minimal re-computation through semantic fingerprinting.
+-   **Configurable Parallelism**: Scale your analysis across multiple worker threads to process large documents quickly.
+-   **SyncTeX Integration**: Bidirectional mapping between PDF findings and LaTeX source code. Click a finding to jump to the exact line in your editor.
+-   **Watchmen Review**: An optional "second opinion" AI pass to filter out pedantic or hallucinated findings.
 
 ## Installation
 
-Ensure you have Python 3.8 or newer.
-
-Clone the repository and install the package using pip:
+Ensure you have Python 3.10 or newer and `synctex` (usually part of TeX Live) installed.
 
 ```bash
 git clone <repository_url>
@@ -23,57 +27,51 @@ cd visual-lector
 pip install -e .
 ```
 
-This will install the required dependencies (such as `openai`, `PyMuPDF`, and `Pillow`) and register the command-line tools.
-
 ## Setup
 
-You need an OpenAI API key. The tool retrieves the key from your `~/.netrc` file. Add the following entry to `~/.netrc`:
+The tool retrieves your OpenAI API key from `~/.netrc`:
 
-```
+```text
 machine api.openai.com
   login <your_email>
   password <your_openai_api_key>
 ```
 
-Make sure the file permissions are correct (`chmod 600 ~/.netrc`).
-
 ## Usage
 
 ### 1. Analyze a PDF
 
-Run the analyzer on your PDF file:
+Run the analyzer on a range of pages:
 
 ```bash
-visual-lector path/to/document.pdf 1-5 --technical --logical
+visual-lector document.pdf 1-10 --technical --logical -j 12
 ```
 
-Options:
-- `1-5`: The range of pages to analyze. You can also specify a single page like `5`.
-- `--technical`: Run the technical lector (e.g. typography, layout).
-- `--logical`: Run the logical lector (e.g. spelling, grammar, tone).
-- `--watchmen`: Enable an additional review pass to filter out pedantic issues.
-- `--chunk-size`: Number of pages to process per API request.
-- `--dpi`: Rendering resolution.
+**Key Options:**
+-   `1-10`: Page range (e.g., `1-3`, `5`, or `1-end`).
+-   `--technical` / `--logical`: Choose which AI "lectors" to run.
+-   `-j`, `--workers`: Number of parallel worker threads (default: 10).
+-   `--watchmen`: Enable an additional AI review pass for higher precision.
+-   `--force`: Re-run analysis even if fingerprints match.
 
-This step creates a `document.pdf_data` directory containing JSON files with the findings for each page.
+The engine generates a `document.pdf_data/` directory and a `dependency_graph.dot` for inspection.
 
-### 2. View Findings
+### 2. Interactive Review
 
-Start the interactive viewer:
+Start the local review server:
 
 ```bash
-visual-lector-viewer path/to/document.pdf
+visual-lector-viewer document.pdf
 ```
 
-Open [http://localhost:5001](http://localhost:5001) in your browser. 
-- You'll see the PDF with highlighted issues.
-- Use the sidebar to inspect each issue.
-- If SyncTeX is available, you can click on an issue to open your LaTeX editor at the exact source line.
+Visit `http://localhost:5001` to:
+-   Visualize highlights directly on the PDF.
+-   Sync findings to your editor (requires `emacsclient` or similar configured).
+-   Mark findings as "resolved" (persisted to the JSON data).
 
 ## Development
 
-To run the test suite, install pytest and run it:
+Run the comprehensive test suite:
 ```bash
-pip install pytest
-pytest
+PYTHONPATH=src python3 -m unittest discover tests
 ```
