@@ -1,6 +1,24 @@
 # Changelog - Visual Lector Refactoring
 
-## [1.1.0] - 2026-03-11
+## [1.2.0] - 2026-03-17
+
+### Engine Enhancements
+- **Optimized Scheduling Order:**
+    - The engine now calculates the minimal distance from each task to a requested "leaf" (target) node.
+    - Added priority-based scheduling that favors `REUSE` nodes first (to quickly unblock dependents) and then nodes with the smallest distance to a target.
+    - This ensures that as many requested artifacts as possible are finished in the shortest amount of time.
+- **Execution Throttling:**
+    - Refined `_execute_graph` to strictly respect the `max_workers` limit when submitting tasks to the thread pool, preventing over-subscription and ensuring the priority-based scheduling is honored.
+
+### CLI Enhancements
+- **Configurable Parallelism:**
+    - Added `-j` / `--workers` command-line argument to allow users to configure the number of worker threads (defaulting to 10).
+    - This replaces the previously hardcoded single-worker limit in `analyze_pages`.
+
+### Bug Fixes
+- **Test Suite Stability:**
+    - Fixed `tests/test_engine.py` to match the current `Task` compute function signature (which now receives the `Node` object as the first argument).
+    - Added `test_engine_scheduling_order` to verify the new priority-based task dispatcher.
 
 ### Architectural Changes: Graph-Based Execution Engine
 The engine has been significantly overhauled to separate graph discovery from execution, enabling much better parallelism and observability.

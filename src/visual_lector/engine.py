@@ -117,6 +117,7 @@ class Node:
         self.fingerprint = None
         self.state = "PENDING" # REUSE, REBUILD, PENDING
         self.data = None
+        self.min_dist_to_leaf = float('inf')
 
 class Engine:
     def __init__(self, store: ArtifactStore, max_workers=10):
@@ -181,6 +182,20 @@ class Engine:
                     dep_node = graph[dep_name]
                     node.dependencies[kwarg] = dep_node
                     dep_node.dependents.add(node)
+
+        # Calculate the minimal distance to a leaf node (one of the artifact_names)
+        queue = deque()
+        for name in artifact_names:
+            node = graph[name]
+            node.min_dist_to_leaf = 0
+            queue.append(node)
+        
+        while queue:
+            curr = queue.popleft()
+            for dep_node in curr.dependencies.values():
+                if dep_node.min_dist_to_leaf > curr.min_dist_to_leaf + 1:
+                    dep_node.min_dist_to_leaf = curr.min_dist_to_leaf + 1
+                    queue.append(dep_node)
         
         return graph
 
@@ -259,10 +274,15 @@ class Engine:
             with condition:
                 # Dispatch ready tasks
                 while ready_queue:
-                    name = ready_queue.popleft()
+                    if len(ready_queue) > 1:
+                        # Prioritize REUSE nodes first, then those with minimal distance to a leaf node.
+                        ready_queue = deque(sorted(ready_queue, key=lambda n: (graph[n].state != "REUSE", graph[n].min_dist_to_leaf)))
+                    
+                    name = ready_queue[0]
                     node = graph[name]
                     
                     if node.state == "REUSE":
+                        ready_queue.popleft()
                         logging.debug(f"UP-TO-DATE: {name}")
                         loaded = self.store.load(name)
                         if loaded is None:
@@ -270,17 +290,20 @@ class Engine:
                         node.data = loaded["data"]
                         self._mark_done(node, in_degree, ready_queue)
                         pending_count -= 1
-                    else:
+                    elif len(futures) < self.max_workers:
+                        ready_queue.popleft()
                         if node.task is None:
                              raise RuntimeError(f"Artifact {name} needs rebuild but has no task registered")
                         
-                        # logging.info(f"SUBMITTING: {name}")
                         # Prepare inputs
                         input_kwargs = {kwarg: dep.data for kwarg, dep in node.dependencies.items()}
                         future = self.executor.submit(self._run_task, node, input_kwargs)
                         futures[future] = name
+                    else:
+                        # No more worker capacity, wait for some task to finish
+                        break
                 
-                if not futures and pending_count > 0:
+                if not futures and pending_count > 0 and not ready_queue:
                     # This should not happen if graph is valid
                     raise RuntimeError("Deadlock in execution scheduler")
 

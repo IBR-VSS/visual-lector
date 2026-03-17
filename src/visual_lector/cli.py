@@ -78,12 +78,12 @@ def load_prompts(custom_lector_paths=None):
                 prompts_content[name] = fd.read()
     return prompts_content
 
-def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabled=False, force=False, max_tokens=4000, custom_lector_paths=None):
+def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabled=False, force=False, max_tokens=4000, custom_lector_paths=None, max_workers=10):
     pdf_name = os.path.basename(pdf_path)
     data_dir = f"{pdf_path}_data"
     
     store = ArtifactStore(data_dir)
-    with Engine(store, max_workers=20) as engine:
+    with Engine(store, max_workers=max_workers) as engine:
         if "-" in page_range:
             start, end = map(int, page_range.split("-"))
         else:
@@ -186,13 +186,13 @@ def analyze_pages(pdf_path, page_range, chunk_size, dpi, lectors, watchmen_enabl
                     w_prompt_data = {"system_prompt": prompts.get("watchmen", "")}
                     store.save(w_prompt_name, w_prompt_data, get_content_hash(w_prompt_data))
 
-                    watchmen_name = f"page_{p_num}/watchmen_{lector}"
+                    w_name = f"page_{p_num}/watchmen_{lector}"
                     engine.register(Task(w_name, get_watchmen_compute_func(get_client, max_tokens=max_tokens), {
                         "lector_data": lector_name,
                         "extract_data": extract_name,
                         "watchmen_prompt_data": w_prompt_name
                     }))
-                    consolidation_deps[f'watchmen_{lector}'] = watchmen_name
+                    consolidation_deps[f'watchmen_{lector}'] = w_name
 
                 synctex_name = f"page_{p_num}/synctex_{lector}"
                 engine.register(Task(synctex_name, synctex_task, {
@@ -252,6 +252,7 @@ def main():
     parser.add_argument("--lector", action="append", help="Path to a custom lector prompt file")
     parser.add_argument("--watchmen", action="store_true", help="Run watchmen review")
     parser.add_argument("--force", action="store_true", help="Force re-analysis of pages")
+    parser.add_argument("-j", "--workers", type=int, default=10, help="Number of worker threads")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable verbose/debug logging")
 
     args = parser.parse_args()
@@ -266,7 +267,8 @@ def main():
 
     analyze_pages(args.pdf, args.range, args.chunk_size, args.dpi, lectors, 
                   watchmen_enabled=args.watchmen, force=args.force, 
-                  max_tokens=args.max_tokens, custom_lector_paths=args.lector)
+                  max_tokens=args.max_tokens, custom_lector_paths=args.lector,
+                  max_workers=args.workers)
 
 if __name__ == "__main__":
     main()

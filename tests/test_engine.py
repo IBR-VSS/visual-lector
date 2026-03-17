@@ -30,7 +30,7 @@ class TestEngine(unittest.TestCase):
         self.store.save("base", {"value": 5}, get_content_hash("base"))
 
         # Task that adds 1
-        def add_one(base_art):
+        def add_one(node, base_art):
             return {"value": base_art["value"] + 1}
         
         task1 = Task("plus_one", add_one, {"base_art": "base"})
@@ -49,7 +49,7 @@ class TestEngine(unittest.TestCase):
 
         self.call_count = 0
         
-        def add_one(base_art):
+        def add_one(node, base_art):
             self.call_count += 1
             return {"value": base_art["value"] + 1}
             
@@ -64,7 +64,7 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(self.call_count, 1)
 
         # Now let's change the function code slightly
-        def add_one_v2(base_art):
+        def add_one_v2(node, base_art):
             self.call_count += 1
             return {"value": base_art["value"] + 1} # changed comment
             
@@ -83,11 +83,11 @@ class TestEngine(unittest.TestCase):
         with Engine(self.store, max_workers=1) as engine:
             self.store.save("leaf", {"v": 10}, "leaf_h")
             
-            def mid_func(leaf):
+            def mid_func(node, leaf):
                 return {"v": leaf["v"] + 1}
             engine.register(Task("mid", mid_func, {"leaf": "leaf"}))
             
-            def root_func(mid):
+            def root_func(node, mid):
                 return {"v": mid["v"] + 1}
             engine.register(Task("root", root_func, {"mid": "mid"}))
             
@@ -99,7 +99,7 @@ class TestEngine(unittest.TestCase):
         import time
         # Verify that build_all actually runs things in parallel
         with Engine(self.store, max_workers=5) as engine:
-            def slow_task():
+            def slow_task(node):
                 time.sleep(0.2)
                 return {"done": True}
             
@@ -114,6 +114,41 @@ class TestEngine(unittest.TestCase):
             # If sequential, it would take > 1.0s. 
             # If parallel, it should take ~0.2s (+ overhead).
             self.assertLess(duration, 0.5)
+
+    def test_engine_scheduling_order(self):
+        # We want to verify that we prioritize tasks that lead to a finished leaf task faster.
+        # Graph:
+        # T1 (target): A -> B -> T1  (dist to target: T1:0, B:1, A:2)
+        # T2 (target): C -> T2      (dist to target: T2:0, C:1)
+        #
+        # Ready: A (dist 2), C (dist 1)
+        # Expected order: C should be submitted before A because it's closer to a target.
+        # Then T2 (dist 0) should be submitted before A or B.
+        
+        with Engine(self.store, max_workers=1) as engine:
+            self.store.save("base", {"v": 0}, get_content_hash("base"))
+            
+            order = []
+            def task_func(node, **kwargs):
+                order.append(node.name)
+                return {"v": 0}
+            
+            # Register in reverse order of expected execution to not rely on registration order
+            engine.register(Task("T1", task_func, {"b": "B"}))
+            engine.register(Task("B", task_func, {"a": "A"}))
+            engine.register(Task("A", task_func, {"base": "base"}))
+            engine.register(Task("T2", task_func, {"c": "C"}))
+            engine.register(Task("C", task_func, {"base": "base"}))
+            
+            engine.build_all(["T1", "T2"])
+            
+            # Expected sequence of submissions/completions with 1 worker:
+            # 1. C (dist 1) vs A (dist 2) -> Pick C
+            # 2. T2 (dist 0) vs A (dist 2) -> Pick T2
+            # 3. A (dist 2) -> Pick A
+            # 4. B (dist 1) -> Pick B
+            # 5. T1 (dist 0) -> Pick T1
+            self.assertEqual(order, ["C", "T2", "A", "B", "T1"])
 
 if __name__ == "__main__":
     unittest.main()
