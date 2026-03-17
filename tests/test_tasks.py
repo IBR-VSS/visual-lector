@@ -40,7 +40,7 @@ class TestTasks(unittest.TestCase):
         # Get compute func for 'technical'
         compute_func = get_lector_compute_func("technical", client_factory)
         
-        result = compute_func(self.extract_data, self.prompt_data)
+        result = compute_func(None, self.extract_data, self.prompt_data)
         
         self.assertEqual(result["lector_type"], "technical")
         self.assertEqual(len(result["findings"]), 1)
@@ -57,12 +57,12 @@ class TestTasks(unittest.TestCase):
 
         for l_type in ["technical", "logical", "bib"]:
             compute_func = get_lector_compute_func(l_type, client_factory)
-            result = compute_func(self.extract_data, self.prompt_data)
+            result = compute_func(None, self.extract_data, self.prompt_data)
             self.assertEqual(result["lector_type"], l_type)
 
     def test_watchmen_task(self):
         lector_data = {
-            "findings": [{"issue": "Maybe an error", "box_id": 1, "page": 1}],
+            "findings": [{"issue": "Maybe an error", "box_id": 1, "page": 1, "type": "technical"}],
             "lector_type": "technical"
         }
         watchmen_prompt_data = {"system_prompt": "You are a watchman."}
@@ -77,7 +77,7 @@ class TestTasks(unittest.TestCase):
         client_factory = lambda: mock_client
 
         compute_func = get_watchmen_compute_func(client_factory)
-        result = compute_func(lector_data, self.extract_data, watchmen_prompt_data)
+        result = compute_func(None, lector_data, self.extract_data, watchmen_prompt_data)
 
         self.assertEqual(len(result["findings"]), 1)
         self.assertTrue(result["findings"][0]["is_pedantic"])
@@ -93,7 +93,7 @@ class TestTasks(unittest.TestCase):
         mock_resolve_sync.return_value = ("main.tex", 42)
         mock_resolve_orig.return_value = ("source.tex", 10)
 
-        result = synctex_task(lector_data, self.extract_data)
+        result = synctex_task(None, lector_data, self.extract_data)
 
         self.assertEqual(len(result["findings"]), 1)
         f = result["findings"][0]

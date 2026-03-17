@@ -88,9 +88,17 @@ def update_finding_in_data(page_data, issue, box_id, lector_type, done):
     # Check if it's wrapped by ArtifactStore
     actual_data = page_data.get("data") if ("data" in page_data and "fingerprint" in page_data) else page_data
 
-    # Update specific lector results
     updated = False
-    if lector_type in actual_data:
+
+    # Check consolidated findings list
+    if "findings" in actual_data:
+        for f in actual_data["findings"]:
+            if f.get("issue") == issue and f.get("box_id") == box_id and f.get("type") == lector_type:
+                f["done"] = done
+                updated = True
+
+    # Update specific lector results (legacy or internal artifacts)
+    if not updated and lector_type in actual_data:
         lector_obj = actual_data[lector_type]
         if isinstance(lector_obj, dict):
             # Check both 'results' and 'findings'
@@ -121,7 +129,6 @@ def assemble_findings(data_dir):
                         if "data" in page_data and "fingerprint" in page_data:
                             page_data = page_data["data"]
                             all_findings.extend(page_data['findings'])
-    print(len(all_findings))
     return all_findings
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -182,10 +189,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with open(page_file, "r") as f:
                     page_data = json.load(f)
 
-                # FIXME: The update_finding is broken
-                # if update_finding_in_data(page_data, issue, box_id, lector_type, done):
-                #     with open(page_file, "w") as f:
-                #         json.dump(page_data, f, indent=2)
+                if update_finding_in_data(page_data, issue, box_id, lector_type, done):
+                    with open(page_file, "w") as f:
+                        json.dump(page_data, f, indent=2)
             
             self.send_response(200)
             self.send_header("Content-type", "application/json")
